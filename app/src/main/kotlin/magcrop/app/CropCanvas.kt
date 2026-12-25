@@ -120,13 +120,13 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
                 val maxScale = 24.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val edges = edgesNear(viewport.toScreen(editor.crop), down.position, radius)
+                    val edges = edgesNear(viewport.toScreen(editor.state.crop), down.position, radius)
                     val finished = edges.isEmpty() ||
                         dragEdges(editor, viewport, edges, down, density, view) { drag = it }
                     drag = null
                     if (edges.isEmpty() || !finished) {
                         val moved = transform(viewport, maxScale)
-                        if (!moved && edges.isEmpty()) editor.selected = null
+                        if (!moved && edges.isEmpty()) editor.state.selected = null
                     }
                 }
             }
@@ -134,9 +134,9 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
     ) {
         if (viewport.scale == 0f) return@Canvas
         drawTiles(editor.image.tiles, viewport.offset, viewport.scale)
-        val frame = viewport.toScreen(editor.crop)
+        val frame = viewport.toScreen(editor.state.crop)
         drawShade(frame)
-        drawFrame(frame, editor.selected)
+        drawFrame(frame, editor.state.selected)
         drag?.let {
             drawSnapLines(frame, it.snapped)
             drawLoupe(editor, viewport, it)
@@ -173,7 +173,7 @@ private suspend fun AwaitPointerEventScope.dragEdges(
     view: View,
     onDrag: (ActiveDrag) -> Unit,
 ): Boolean {
-    val before = editor.crop
+    val before = editor.state.crop
     val size = editor.image.size
     val snappers = edges.associateWith {
         EdgeSnapper(editor.image.detector, it.axis, if (it.axis == Axis.VERTICAL) size.width else size.height, before[it])
@@ -183,26 +183,26 @@ private suspend fun AwaitPointerEventScope.dragEdges(
     while (true) {
         val event = awaitPointerEvent()
         if (event.changes.count { it.pressed } > 1) {
-            edges.forEach { editor.move(it, before[it]) }
+            edges.forEach { editor.state.move(it, before[it]) }
             return false
         }
         val change = event.changes.firstOrNull { it.id == down.id }
         if (change == null || !change.pressed) {
-            editor.selected = edges.first()
-            editor.commit(before)
+            editor.state.selected = edges.first()
+            editor.state.commit(before)
             return true
         }
         val start = grab ?: change.position.takeIf { (it - down.position).getDistance() > viewConfiguration.touchSlop }?.also { grab = it }
         if (start == null) continue
-        editor.selected = edges.first()
+        editor.state.selected = edges.first()
         val shift = (change.position - start) / viewport.scale
         val snapped = HashSet<CropEdge>()
         for (edge in edges) {
             val raw = before[edge] + if (edge.axis == Axis.VERTICAL) shift.x else shift.y
             val result = snappers.getValue(edge)
-                .drag(raw, density / viewport.scale, editor.crop.spanAlong(edge), editor.snapEnabled)
-            editor.move(edge, result.position)
-            if (result.snapped && editor.crop[edge] == result.position) {
+                .drag(raw, density / viewport.scale, editor.state.crop.spanAlong(edge), editor.session.snapEnabled)
+            editor.state.move(edge, result.position)
+            if (result.snapped && editor.state.crop[edge] == result.position) {
                 snapped += edge
                 if (result.justSnapped) view.tick()
             }
@@ -290,7 +290,7 @@ private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: Active
     val gap = 12.dp.toPx()
     val left = if (drag.touch.x < size.width / 2) size.width - side - gap else gap
     val box = Rect(Offset(left, gap), Size(side, side))
-    val crop = editor.crop
+    val crop = editor.state.crop
     val finger = viewport.toImage(drag.touch)
     val x = drag.edges.firstOrNull { it.axis == Axis.VERTICAL }?.let { crop[it].toFloat() }
     val y = drag.edges.firstOrNull { it.axis == Axis.HORIZONTAL }?.let { crop[it].toFloat() }

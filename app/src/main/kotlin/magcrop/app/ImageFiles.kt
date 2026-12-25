@@ -16,6 +16,7 @@ import magcrop.core.EdgeDetector
 import magcrop.core.ImageSize
 import magcrop.core.PixelImage
 import java.io.IOException
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -49,10 +50,27 @@ private fun Bitmap.toTiles(): List<Tile> {
     return tiles
 }
 
+/** The image cannot be read or is corrupt. */
+class UnreadableImageException(uri: Uri, cause: Throwable? = null) : IOException("Cannot read $uri", cause)
+
+/** Reads only the header and returns the size after rotation. */
+fun ContentResolver.readSize(uri: Uri): ImageSize {
+    val bounds = readBounds(uri)
+    val sideways = (readExif(uri)?.rotationDegrees ?: 0) % 180 != 0
+    return if (sideways) ImageSize(bounds.outHeight, bounds.outWidth) else ImageSize(bounds.outWidth, bounds.outHeight)
+}
+
+private fun ContentResolver.readBounds(uri: Uri): BitmapFactory.Options {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    open(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw UnreadableImageException(uri)
+    return bounds
+}
+
 /** Decodes the image and applies its rotation. */
 private fun ContentResolver.decodeUpright(uri: Uri): Bitmap {
     val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-    val bitmap = open(uri).use { BitmapFactory.decodeStream(it, null, options) } ?: throw IOException("Cannot decode $uri")
+    val bitmap = open(uri).use { BitmapFactory.decodeStream(it, null, options) } ?: throw UnreadableImageException(uri)
     val exif = readExif(uri) ?: return bitmap
     if (!exif.isFlipped && exif.rotationDegrees == 0) return bitmap
     val matrix = Matrix().apply {
@@ -62,7 +80,14 @@ private fun ContentResolver.decodeUpright(uri: Uri): Bitmap {
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false)
 }
 
-private fun ContentResolver.open(uri: Uri) = openInputStream(uri) ?: throw IOException("Cannot read $uri")
+private fun ContentResolver.open(uri: Uri): InputStream =
+    try {
+        openInputStream(uri)
+    } catch (e: IOException) {
+        throw UnreadableImageException(uri, e)
+    } catch (e: SecurityException) {
+        throw UnreadableImageException(uri, e)
+    } ?: throw UnreadableImageException(uri)
 
 private fun ContentResolver.readExif(uri: Uri): ExifInterface? =
     try {
@@ -85,16 +110,17 @@ private fun losslessWebp() =
     // On older versions, quality 100 means lossless.
     if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP
 
+/** The user may already have deleted the result in the gallery. */
+fun ContentResolver.exists(uri: Uri): Boolean = query(uri, null, null, null, null)?.use { it.count > 0 } ?: false
+
 /** Crops the original into a new gallery file and returns its address. Leaves nothing behind on failure. */
 fun ContentResolver.exportCrop(source: Uri, crop: CropRect): Uri {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    open(source).use { BitmapFactory.decodeStream(it, null, bounds) }
-    val format = formatFor(bounds.outMimeType)
+    val format = formatFor(readBounds(source).outMimeType)
     val full = decodeUpright(source)
     val cropped = Bitmap.createBitmap(full, crop.left, crop.top, crop.right - crop.left, crop.bottom - crop.top)
 
     val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, "${baseName(source)}_crop.${format.extension}")
+        put(MediaStore.Images.Media.DISPLAY_NAME, freeName("${baseName(source)}_crop", format.extension))
         put(MediaStore.Images.Media.MIME_TYPE, format.mime)
         put(MediaStore.Images.Media.RELATIVE_PATH, FOLDER)
         put(MediaStore.Images.Media.IS_PENDING, 1)
@@ -120,6 +146,18 @@ private fun ContentResolver.baseName(uri: Uri): String {
     val name = if (fromPicker) null else queryColumn(uri, MediaStore.MediaColumns.DISPLAY_NAME) { getString(it) }
     return name?.substringBeforeLast('.')?.ifBlank { null }
         ?: SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(dateTaken(uri) ?: System.currentTimeMillis()))
+}
+
+/** Numbers duplicate names. The system does this too but fails after 32, so find a free name here. */
+private fun ContentResolver.freeName(base: String, extension: String): String {
+    val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    val column = MediaStore.MediaColumns.DISPLAY_NAME
+    val taken = HashSet<String>()
+    query(collection, arrayOf(column), "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND $column LIKE ?", arrayOf("$FOLDER/", "$base%"), null)
+        ?.use { while (it.moveToNext()) taken += it.getString(0) }
+    return generateSequence(0) { it + 1 }
+        .map { if (it == 0) "$base.$extension" else "$base ($it).$extension" }
+        .first { it !in taken }
 }
 
 /** Falls back to the modification time when there is no capture time. */

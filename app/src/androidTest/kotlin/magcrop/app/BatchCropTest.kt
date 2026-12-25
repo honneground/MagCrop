@@ -1,0 +1,249 @@
+package magcrop.app
+
+import android.app.Application
+import android.content.ContentValues
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.platform.app.InstrumentationRegistry
+import magcrop.core.CropEdge
+import magcrop.core.CropRect
+import org.junit.After
+import java.io.ByteArrayOutputStream
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** Runs the complete batch flow on a device and deletes all test images afterwards. */
+class BatchCropTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val resolver = instrumentation.targetContext.contentResolver
+    private val created = ArrayList<Uri>()
+    private val model = onMain { CropViewModel(instrumentation.targetContext.applicationContext as Application) }
+
+    @After
+    fun cleanUp() {
+        val session = when (val screen = model.screen) {
+            is Screen.Finished -> screen.session
+            is Screen.Editing -> screen.editor.session
+            else -> null
+        }
+        (session?.savedResults.orEmpty() + created).forEach { resolver.delete(it, null, null) }
+    }
+
+    @Test
+    fun sameSizeImagesReuseTheExactRectangle() {
+        val images = List(4) { image(300, 600, seed = it) }
+        open(images)
+        crop(30, 100, 270, 500)
+        val session = export()
+
+        assertEquals(4, session.savedResults.size)
+        images.zip(session.savedResults).forEach { (source, result) ->
+            val expected = Bitmap.createBitmap(decode(source), 30, 100, 240, 400)
+            assertTrue(expected.sameAs(decode(result)), "The crop of $source does not match the original")
+        }
+    }
+
+    @Test
+    fun otherSizesAreSkippedThenCroppedOnRequest() {
+        open(listOf(image(300, 600), image(300, 900), image(300, 600), image(300, 900), image(400, 600)))
+        crop(0, 100, 300, 500)
+        val session = export()
+        assertEquals(listOf(true, false, true, false, false), session.items.map { it.outcome is Outcome.Saved })
+        assertEquals(3, session.items.count { it.outcome == Outcome.Skipped })
+
+        onMain { model.continueRest() }
+        assertEquals(1, awaitEditor().item.index)
+        crop(0, 50, 300, 850)
+        export()
+        assertEquals(listOf(4), session.openItems.map { it.index })
+        assertEquals(listOf(400, 800, 400, 800), session.savedResults.map { decode(it).height })
+    }
+
+    @Test
+    fun anotherImageCanBecomeTheReference() {
+        open(listOf(image(300, 600), image(300, 900), image(300, 600)))
+        crop(0, 100, 300, 500)
+        select(2)
+        assertEquals(CropRect(0, 100, 300, 500), awaitEditor().state.crop, "The same size should keep the rectangle")
+        select(1)
+        assertEquals(CropRect(0, 0, 300, 900), awaitEditor().state.crop, "Another size should start from the full image")
+        crop(0, 200, 300, 800)
+        val session = export()
+        assertEquals(listOf(400, 600, 400), session.savedResults.map { decode(it).height }, "Both sizes were decided, so both should be cropped")
+    }
+
+    @Test
+    fun brokenImagesAreListedAndTheRestContinue() {
+        val good = List(3) { image(300, 600, seed = it) }
+        val vanished = good[1]
+        open(listOf(file("not an image".toByteArray()), good[0], vanished, good[2]))
+        assertEquals(1, awaitEditor().item.index, "An unreadable first image should fall through to the next one")
+        crop(0, 100, 300, 500)
+        resolver.delete(vanished, null, null)
+        created -= vanished
+        val session = export()
+        assertEquals(listOf(false, true, false, true), session.items.map { it.outcome is Outcome.Saved })
+        listOf(0, 2).forEach { assertEquals(R.string.open_failed, assertIs<Outcome.Failed>(session.items[it].outcome).reason) }
+    }
+
+    @Test
+    fun cancellingKeepsFinishedResultsAndCanContinue() {
+        open(List(12) { image(1080, 2400, seed = it) })
+        crop(0, 100, 1080, 2300)
+        onMain { model.export() }
+        await("export to start") { (model.screen as? Screen.Exporting)?.let { it.done >= 2 } == true }
+        onMain { model.cancelExport() }
+        val session = awaitFinished()
+        val saved = session.savedResults.size
+        assertTrue(saved in 2..11, "$saved images were kept after cancelling")
+        assertEquals(12 - saved, session.items.count { it.outcome == null })
+        session.savedResults.forEach { assertEquals(2200, decode(it).height) }
+
+        onMain { model.continueRest() }
+        assertEquals(CropRect(0, 100, 1080, 2300), awaitEditor().state.crop)
+        assertEquals(12, export().savedResults.size)
+    }
+
+    @Test
+    fun deletingResultsReturnsToTheSameRectangle() {
+        open(List(3) { image(300, 600, seed = it) })
+        crop(0, 100, 300, 500)
+        val results = export().savedResults
+        resolver.delete(results[1], null, null) // The user already deleted one in the gallery.
+        onMain { model.deleteAndRedo() }
+        val editor = awaitEditor()
+        assertEquals(CropRect(0, 100, 300, 500), editor.state.crop)
+        assertEquals(3, editor.session.openItems.size)
+        results.forEach { assertFalse(resolver.exists(it), "$it should have been deleted") }
+    }
+
+    @Test
+    fun manyImagesWithTheSameNameAllGetSaved() {
+        open(List(45) { image(100, 200, seed = it, folder = "same$it") })
+        crop(0, 50, 100, 150)
+        val names = export().savedResults.map { uri ->
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)!!.use { it.moveToFirst(); it.getString(0) }
+        }
+        assertEquals(listOf("image_crop.png") + (1..44).map { "image_crop ($it).png" }, names)
+    }
+
+    @Test
+    fun hundredScreenshotsDoNotCrash() {
+        open(List(100) { image(1080, 2400, seed = it) })
+        crop(0, 100, 1080, 2300)
+        val start = SystemClock.elapsedRealtime()
+        val session = export()
+        Log.i("MagCropTest", "100 images took ${SystemClock.elapsedRealtime() - start} ms")
+        assertEquals(100, session.savedResults.size)
+    }
+
+    @Test
+    fun severalImagesCanBeSharedToTheApp() {
+        val images = ArrayList(List(3) { image(300, 600, seed = it) })
+        val context = instrumentation.targetContext
+        context.startActivity(
+            Intent(context, MainActivity::class.java)
+                .setAction(Intent.ACTION_SEND_MULTIPLE)
+                .setType("image/*")
+                .putParcelableArrayListExtra(Intent.EXTRA_STREAM, images)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        val button = context.getString(R.string.crop_all, 3)
+        await("\"$button\" to appear", onMainThread = false) {
+            instrumentation.uiAutomation.rootInActiveWindow?.shows(button) == true
+        }
+    }
+
+    /** The built-in search by text does not support Compose. */
+    private fun AccessibilityNodeInfo.shows(label: String): Boolean =
+        text?.toString() == label || (0 until childCount).any { getChild(it)?.shows(label) == true }
+
+    private fun <T> onMain(block: () -> T): T {
+        var result: Result<T>? = null
+        instrumentation.runOnMainSync { result = runCatching(block) }
+        return result!!.getOrThrow()
+    }
+
+    private fun await(what: String, onMainThread: Boolean = true, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 90_000
+        while (!(if (onMainThread) onMain(condition) else condition())) {
+            check(SystemClock.elapsedRealtime() < deadline) { "Timed out waiting for $what" }
+            SystemClock.sleep(10)
+        }
+    }
+
+    private fun open(images: List<Uri>) {
+        onMain { model.open(images) }
+        awaitEditor()
+    }
+
+    private fun awaitEditor(): Editor {
+        await("image to open") { model.screen is Screen.Editing }
+        return onMain { (model.screen as Screen.Editing).editor }
+    }
+
+    private fun awaitFinished(): Session {
+        await("export to finish") { model.screen is Screen.Finished }
+        return onMain { (model.screen as Screen.Finished).session }
+    }
+
+    private fun select(index: Int) {
+        val editor = awaitEditor()
+        onMain { model.select(editor.session.items[index]) }
+    }
+
+    private fun crop(left: Int, top: Int, right: Int, bottom: Int) {
+        val state = awaitEditor().state
+        onMain {
+            state.move(CropEdge.LEFT, left)
+            state.move(CropEdge.TOP, top)
+            state.move(CropEdge.RIGHT, right)
+            state.move(CropEdge.BOTTOM, bottom)
+        }
+    }
+
+    private fun export(): Session {
+        onMain { model.export() }
+        return awaitFinished()
+    }
+
+    private fun decode(uri: Uri): Bitmap =
+        assertNotNull(resolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) }, "Cannot decode $uri")
+
+    private fun image(width: Int, height: Int, seed: Int = 0, folder: String = "images"): Uri {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        val paint = Paint()
+        for (y in 0 until height step 40) {
+            paint.color = Color.rgb((seed * 37 + y) % 256, (y * 7) % 256, (seed * 11) % 256)
+            canvas.drawRect(seed % 20f, y.toFloat(), width * 0.8f, y + 25f, paint)
+        }
+        return file(ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray(), folder)
+    }
+
+    private fun file(bytes: ByteArray, folder: String = "images"): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, if (folder == "images") "image${created.size}.png" else "image.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MagCropTest/$folder")
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = resolver.insert(collection, values)!!.also { created += it }
+        resolver.openOutputStream(uri)!!.use { it.write(bytes) }
+        return uri
+    }
+}
