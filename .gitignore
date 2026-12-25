@@ -1,0 +1,12 @@
+# Real screenshots may contain private content, so they stay local
+/samples/
+
+# Gradle / Kotlin
+.gradle/
+.kotlin/
+build/
+local.properties
+
+# IDE
+.idea/
+*.iml
