@@ -73,11 +73,12 @@ class EdgeDetectorTest {
 
     @Test
     fun `snaps instantly in very long screenshots`() {
+        // Change the span every time, so this does not only measure the cache.
         val detector = EdgeDetector(image(1080, 20_000) { x, y -> if (x in 40 until 1040 && y % 900 > 60) 0xFFFFFF else 0xF2F2F7 })
-        repeat(20) { detector.snap(Axis.VERTICAL, 50f, 36f, 0 until 20_000) }
+        repeat(20) { detector.snap(Axis.VERTICAL, 50f, 36f, it until 20_000) }
         val times = (1..21).map {
             val start = System.nanoTime()
-            assertEquals(40, detector.snap(Axis.VERTICAL, 50f, 36f, 0 until 20_000)?.position)
+            assertEquals(40, detector.snap(Axis.VERTICAL, 50f, 36f, 100 + it until 20_000)?.position)
             (System.nanoTime() - start) / 1e6
         }.sorted()
         println("1080x20000 median snap time %.1f ms".format(times[10]))

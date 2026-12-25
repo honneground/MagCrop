@@ -1,7 +1,18 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
 rootProject.name = "MagCrop"
 
 dependencyResolutionManagement {
-    repositories { mavenCentral() }
+    repositories {
+        google()
+        mavenCentral()
+    }
 }
 
-include(":core", ":verify")
+include(":core", ":verify", ":app")

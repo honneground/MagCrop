@@ -30,4 +30,15 @@ class BatchTest {
         assertFailsWith<IllegalArgumentException> { CropRect(10, 0, 10, 5) }
         assertFailsWith<IllegalArgumentException> { planBatch(listOf(phone), mapOf(phone to CropRect(0, 0, 1081, 10))) }
     }
+
+    @Test
+    fun `moving an edge never leaves the image or flips the rectangle`() {
+        assertEquals(CropRect(30, 100, 1080, 2200), crop.moved(CropEdge.LEFT, 30, phone))
+        assertEquals(1079, crop.moved(CropEdge.LEFT, 5000, phone).left)
+        assertEquals(101, crop.moved(CropEdge.BOTTOM, -5, phone).bottom)
+        assertEquals(2400, crop.moved(CropEdge.BOTTOM, 9999, phone).bottom)
+        assertEquals(0, crop.moved(CropEdge.TOP, -1, phone).top)
+        assertEquals(100 until 2200, crop.spanAlong(CropEdge.RIGHT))
+        assertEquals(0 until 1080, crop.spanAlong(CropEdge.TOP))
+    }
 }

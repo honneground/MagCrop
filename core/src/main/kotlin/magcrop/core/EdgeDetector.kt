@@ -19,6 +19,7 @@ public data class SnapCandidate(val position: Int, val score: Float)
  * Finds horizontal and vertical boundaries in screenshots.
  *
  * Only pixels in the queried range are measured. Nothing is precomputed, so long screenshots need no extra memory.
+ * Recent measurements are cached, so an instance must not be used by several threads at once.
  */
 public class EdgeDetector(private val image: PixelImage) {
 
@@ -39,25 +40,82 @@ public class EdgeDetector(private val image: PixelImage) {
         val last = min(range.last, length)
         if (first > last || spanStart >= spanEnd) return emptyList()
 
-        // Measure extra neighbours, otherwise weak responses at the border of the range look like peaks.
-        val from = max(first - NEIGHBOURHOOD, 1)
-        val to = min(last + NEIGHBOURHOOD, length - 1)
-        val lines = (from..to).map { measure(axis, it, spanStart, spanEnd) }
-
-        val steps = FloatArray(lines.size) { wholeStep(axis, lines, it, spanStart, spanEnd) }
-
+        val scan = scanFor(axis, spanStart, spanEnd, length)
         val result = ArrayList<SnapCandidate>()
         if (first == 0) result += SnapCandidate(0, 1f)
-        for (i in lines.indices) {
-            val line = lines[i]
-            if (line.position < first || line.position > last) continue
-            if (line.score * (spanEnd - spanStart) >= min(MIN_WEIGHT, (spanEnd - spanStart) * 0.25f) &&
-                isPeak(axis, lines, steps, i, spanStart, spanEnd)) {
-                result += SnapCandidate(line.position, line.score)
-            }
-        }
+        for (position in max(first, 1)..min(last, length - 1)) scan.candidate(position)?.let(result::add)
         if (last == length) result += SnapCandidate(length, 1f)
         return result
+    }
+
+    private val scans = arrayOfNulls<Scan>(Axis.entries.size)
+
+    /** The span stays the same while one edge is dragged, so keep the latest scan for each axis. */
+    private fun scanFor(axis: Axis, spanStart: Int, spanEnd: Int, length: Int): Scan {
+        val recent = scans[axis.ordinal]
+        if (recent != null && recent.spanStart == spanStart && recent.spanEnd == spanEnd) return recent
+        return Scan(axis, spanStart, spanEnd, length).also { scans[axis.ordinal] = it }
+    }
+
+    /** Measures boundary lines on demand and remembers them for a fixed axis and span. */
+    private inner class Scan(val axis: Axis, val spanStart: Int, val spanEnd: Int, val length: Int) {
+        private val lines = arrayOfNulls<Line>(length + 1)
+        private val steps = FloatArray(length + 1) { -1f }
+
+        fun line(position: Int): Line =
+            lines[position] ?: measure(axis, position, spanStart, spanEnd).also { lines[position] = it }
+
+        /** Blur spreads one colour step over several pixels. Adds neighbours of the same direction to restore the full step. */
+        fun step(position: Int): Float {
+            if (steps[position] < 0f) {
+                val line = line(position)
+                var sum = line.strength
+                if (sum > 0f) for (q in intArrayOf(position - 1, position + 1)) {
+                    if (q !in 1 until length) continue
+                    val strength = line(q).strength
+                    if (strength > 0f && sameDirection(axis, position, q, spanStart, spanEnd)) sum += strength
+                }
+                steps[position] = sum
+            }
+            return steps[position]
+        }
+
+        fun candidate(position: Int): SnapCandidate? {
+            val line = line(position)
+            val spanLength = spanEnd - spanStart
+            if (line.score * spanLength < min(MIN_WEIGHT, spanLength * 0.25f) || !isPeak(position)) return null
+            return SnapCandidate(position, line.score)
+        }
+
+        private fun isPeak(p: Int): Boolean {
+            val line = line(p)
+            // In lossless images a real boundary is flat on at least one side, while shadows change on both.
+            val clean by lazy(LazyThreadSafetyMode.NONE) {
+                !compressed && (isFlat(axis, p, p - 1, spanStart, spanEnd) || isFlat(axis, p, p + 1, spanStart, spanEnd))
+            }
+            for (q in max(1, p - NEIGHBOURHOOD)..min(length - 1, p + NEIGHBOURHOOD)) {
+                if (q == p) continue
+                val other = line(q)
+                if (other.strength == 0f) continue
+                val distance = abs(p - q)
+                val ripple = when {
+                    distance <= CLOSE_RIPPLE -> CLOSE_RIPPLE_RATIO
+                    distance <= NEAR_RIPPLE -> NEAR_RIPPLE_RATIO
+                    else -> FAR_RIPPLE_RATIO
+                }
+                if (step(p) < step(q) * CLEAN_RATIO) return false
+                if (step(p) < step(q) * ripple && !clean) return false
+
+                // Blurred boundaries spread to neighbours in the same direction, so keep only the strongest.
+                // The two sides of a thin border have little change between them or opposite directions, so keep both.
+                val stronger = other.strength > line.strength || (other.strength == line.strength && q < p)
+                if (stronger && distance <= BLUR_WIDTH &&
+                    sameDirection(axis, p, q, spanStart, spanEnd) &&
+                    (min(p, q) + 1 until max(p, q)).none { line(it).strength < line.strength * GAP_RATIO }
+                ) return false
+            }
+            return true
+        }
     }
 
     /**
@@ -77,7 +135,7 @@ public class EdgeDetector(private val image: PixelImage) {
             .minByOrNull { abs(it.position - raw) }
     }
 
-    private class Line(val position: Int, val score: Float, val strength: Float)
+    private class Line(val score: Float, val strength: Float)
 
     /**
      * Measures the colour change along one boundary line.
@@ -152,7 +210,7 @@ public class EdgeDetector(private val image: PixelImage) {
             start = end
         }
         closeRun()
-        return Line(position, total / spanLength, strength / spanLength)
+        return Line(total / spanLength, strength / spanLength)
     }
 
     /** Whether enough pixels in the block agree with the average direction of change. */
@@ -172,48 +230,6 @@ public class EdgeDetector(private val image: PixelImage) {
             }
         }
         return agreeing >= size * MIN_AGREEMENT
-    }
-
-    /** Blur spreads one colour step over several pixels. Adds neighbours of the same direction to restore the full step. */
-    private fun wholeStep(axis: Axis, lines: List<Line>, i: Int, spanStart: Int, spanEnd: Int): Float {
-        val line = lines[i]
-        if (line.strength == 0f) return 0f
-        var sum = line.strength
-        for (j in intArrayOf(i - 1, i + 1)) {
-            val other = lines.getOrNull(j) ?: continue
-            if (other.strength > 0f && sameDirection(axis, line.position, other.position, spanStart, spanEnd)) sum += other.strength
-        }
-        return sum
-    }
-
-    private fun isPeak(axis: Axis, lines: List<Line>, steps: FloatArray, i: Int, spanStart: Int, spanEnd: Int): Boolean {
-        val line = lines[i]
-        // In lossless images a real boundary is flat on at least one side, while shadows change on both.
-        val clean by lazy(LazyThreadSafetyMode.NONE) {
-            !compressed && (isFlat(axis, line.position, line.position - 1, spanStart, spanEnd) ||
-                isFlat(axis, line.position, line.position + 1, spanStart, spanEnd))
-        }
-        for (j in max(0, i - NEIGHBOURHOOD)..min(lines.lastIndex, i + NEIGHBOURHOOD)) {
-            if (j == i) continue
-            val other = lines[j]
-            val distance = abs(i - j)
-            val ripple = when {
-                distance <= CLOSE_RIPPLE -> CLOSE_RIPPLE_RATIO
-                distance <= NEAR_RIPPLE -> NEAR_RIPPLE_RATIO
-                else -> FAR_RIPPLE_RATIO
-            }
-            if (steps[i] < steps[j] * CLEAN_RATIO) return false
-            if (steps[i] < steps[j] * ripple && !clean) return false
-
-            // Blurred boundaries spread to neighbours in the same direction, so keep only the strongest.
-            // The two sides of a thin border have little change between them or opposite directions, so keep both.
-            val stronger = other.strength > line.strength || (other.strength == line.strength && j < i)
-            if (stronger && distance <= BLUR_WIDTH &&
-                sameDirection(axis, line.position, other.position, spanStart, spanEnd) &&
-                (min(i, j) + 1 until max(i, j)).none { lines[it].strength < line.strength * GAP_RATIO }
-            ) return false
-        }
-        return true
     }
 
     /** Whether [q] barely changes in the blocks where [p] changes clearly. */

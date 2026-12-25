@@ -54,4 +54,13 @@ class EdgeSnapperTest {
         assertEquals(0, snapper.drag(-50f, 1f, span, enabled = false).position)
         assertEquals(600, snapper.drag(900f, 1f, span).position)
     }
+
+    @Test
+    fun `is not held by its original position before leaving it`() {
+        val snapper = EdgeSnapper(detector, Axis.VERTICAL, 600, start = 300)
+        assertEquals(DragResult(296, snapped = false, justSnapped = false), snapper.drag(296f, 1f, span))
+        assertEquals(287, snapper.drag(287f, 1f, span).position)
+        // Once it has left, the original position snaps like any other boundary.
+        assertEquals(DragResult(300, snapped = true, justSnapped = true), snapper.drag(292f, 1f, span))
+    }
 }

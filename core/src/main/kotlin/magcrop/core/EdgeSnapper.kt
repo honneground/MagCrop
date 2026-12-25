@@ -9,12 +9,14 @@ public data class DragResult(val position: Int, val snapped: Boolean, val justSn
 /**
  * The feel of dragging one crop edge: it snaps near a boundary and lets go only further away.
  *
- * Create a new one for each drag. Distances are in dp, so zooming in makes snapping finer.
+ * Create a new one for each drag. [start] is the edge's original position, which does not hold it until it has left.
+ * Distances are in dp, so zooming in makes snapping finer.
  */
 public class EdgeSnapper(
     private val detector: EdgeDetector,
     private val axis: Axis,
     private val length: Int,
+    private val start: Int? = null,
     private val enterDp: Float = 12f,
     private val exitDp: Float = 18f,
 ) {
@@ -23,6 +25,7 @@ public class EdgeSnapper(
     }
 
     private var held: Int? = null
+    private var departed = start == null
 
     /**
      * [raw] is the image coordinate under the finger, [pixelsPerDp] the image pixels per dp at the current zoom,
@@ -35,7 +38,9 @@ public class EdgeSnapper(
             return DragResult(free, snapped = false, justSnapped = false)
         }
         val previous = held
+        if (start != null && abs(raw - start) > enterDp * pixelsPerDp) departed = true
         val found = detector.snap(axis, raw, enterDp * pixelsPerDp, span)?.position
+            ?.takeIf { departed || it != start }
         val next = if (previous != null && abs(raw - previous) <= exitDp * pixelsPerDp) {
             // Once held, another boundary must be clearly closer to take over, so the edge does not flicker between two.
             val margin = (exitDp - enterDp) * pixelsPerDp

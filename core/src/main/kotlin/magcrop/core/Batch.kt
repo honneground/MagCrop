@@ -1,5 +1,8 @@
 package magcrop.core
 
+import kotlin.math.max
+import kotlin.math.min
+
 public data class ImageSize(val width: Int, val height: Int)
 
 /** A crop rectangle. Includes left and top, excludes right and bottom. */
@@ -11,6 +14,34 @@ public data class CropRect(val left: Int, val top: Int, val right: Int, val bott
     public fun fits(size: ImageSize): Boolean =
         left >= 0 && top >= 0 && right <= size.width && bottom <= size.height
 }
+
+/** One edge of the crop rectangle. */
+public enum class CropEdge(public val axis: Axis) {
+    LEFT(Axis.VERTICAL),
+    TOP(Axis.HORIZONTAL),
+    RIGHT(Axis.VERTICAL),
+    BOTTOM(Axis.HORIZONTAL),
+}
+
+/** Current position of an edge. */
+public operator fun CropRect.get(edge: CropEdge): Int = when (edge) {
+    CropEdge.LEFT -> left
+    CropEdge.TOP -> top
+    CropEdge.RIGHT -> right
+    CropEdge.BOTTOM -> bottom
+}
+
+/** Moves an edge to [position] without leaving the image or shrinking below [minimum] pixels. */
+public fun CropRect.moved(edge: CropEdge, position: Int, size: ImageSize, minimum: Int = 1): CropRect = when (edge) {
+    CropEdge.LEFT -> copy(left = position.coerceIn(0, max(0, right - minimum)))
+    CropEdge.TOP -> copy(top = position.coerceIn(0, max(0, bottom - minimum)))
+    CropEdge.RIGHT -> copy(right = position.coerceIn(min(size.width, left + minimum), size.width))
+    CropEdge.BOTTOM -> copy(bottom = position.coerceIn(min(size.height, top + minimum), size.height))
+}
+
+/** The range the rectangle covers in the direction [edge] runs along. */
+public fun CropRect.spanAlong(edge: CropEdge): IntRange =
+    if (edge.axis == Axis.VERTICAL) top until bottom else left until right
 
 /**
  * Decides which rectangle each image uses.
