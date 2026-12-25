@@ -1,0 +1,348 @@
+package magcrop.core
+
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * A position to snap to.
+ *
+ * [position] is the boundary between pixels: p lies between pixels p-1 and p,
+ * so it can be used directly as a crop coordinate. 0 and the image length are both valid.
+ * [score] ranges from 0 to 1. Higher means a clearer, more continuous boundary.
+ */
+public data class SnapCandidate(val position: Int, val score: Float)
+
+/**
+ * Finds horizontal and vertical boundaries in screenshots.
+ *
+ * Only pixels in the queried range are measured. Nothing is precomputed, so long screenshots need no extra memory.
+ */
+public class EdgeDetector(private val image: PixelImage) {
+
+    /** Whether the image had lossy compression. If so, weak boundaries beside strong ones are mostly ripples. */
+    internal val compressed: Boolean = looksCompressed(image)
+
+    /**
+     * Returns the boundaries within [range] in ascending order.
+     *
+     * [span] is the range the crop rectangle covers in the other direction. Only that part is measured.
+     */
+    public fun candidates(axis: Axis, range: IntRange, span: IntRange): List<SnapCandidate> {
+        val length = if (axis == Axis.VERTICAL) image.width else image.height
+        val crossLength = if (axis == Axis.VERTICAL) image.height else image.width
+        val spanStart = max(span.first, 0)
+        val spanEnd = min(span.last + 1, crossLength)
+        val first = max(range.first, 0)
+        val last = min(range.last, length)
+        if (first > last || spanStart >= spanEnd) return emptyList()
+
+        // Measure extra neighbours, otherwise weak responses at the border of the range look like peaks.
+        val from = max(first - NEIGHBOURHOOD, 1)
+        val to = min(last + NEIGHBOURHOOD, length - 1)
+        val lines = (from..to).map { measure(axis, it, spanStart, spanEnd) }
+
+        val steps = FloatArray(lines.size) { wholeStep(axis, lines, it, spanStart, spanEnd) }
+
+        val result = ArrayList<SnapCandidate>()
+        if (first == 0) result += SnapCandidate(0, 1f)
+        for (i in lines.indices) {
+            val line = lines[i]
+            if (line.position < first || line.position > last) continue
+            if (line.score * (spanEnd - spanStart) >= min(MIN_WEIGHT, (spanEnd - spanStart) * 0.25f) &&
+                isPeak(axis, lines, steps, i, spanStart, spanEnd)) {
+                result += SnapCandidate(line.position, line.score)
+            }
+        }
+        if (last == length) result += SnapCandidate(length, 1f)
+        return result
+    }
+
+    /**
+     * Returns the best position to snap to within [radius] pixels of [raw], or null if there is none.
+     *
+     * Takes the nearest boundary but ignores those much weaker than the main one nearby. Image borders are exempt.
+     */
+    public fun snap(axis: Axis, raw: Float, radius: Float, span: IntRange): SnapCandidate? {
+        val length = if (axis == Axis.VERTICAL) image.width else image.height
+        val found = candidates(axis, ceil(raw - radius).toInt()..floor(raw + radius).toInt(), span)
+        val (borders, edges) = found.partition { it.position == 0 || it.position == length }
+        // Beyond a certain length, longer is not better. Otherwise short edges would lose to full-width ones nearby.
+        val spanLength = min(span.last + 1, if (axis == Axis.VERTICAL) image.height else image.width) - max(span.first, 0)
+        fun weight(edge: SnapCandidate) = min(edge.score * spanLength, LONG_ENOUGH)
+        val strongest = edges.maxOfOrNull(::weight) ?: 0f
+        return (borders + edges.filter { weight(it) >= strongest * WEAK_RATIO })
+            .minByOrNull { abs(it.position - raw) }
+    }
+
+    private class Line(val position: Int, val score: Float, val strength: Float)
+
+    /**
+     * Measures the colour change along one boundary line.
+     *
+     * Averages blocks of [BLOCK] pixels first to cancel compression noise, which keeps faint boundaries visible.
+     * Most pixels in a block must change in the same direction, and blocks must agree over a long enough run.
+     * That rules out broken text strokes and the random directions of photo texture.
+     */
+    private fun measure(axis: Axis, position: Int, spanStart: Int, spanEnd: Int): Line {
+        val spanLength = spanEnd - spanStart
+        val minRun = min(MIN_RUN, max(1, spanLength / 2))
+        var total = 0f
+        var strength = 0f
+
+        var runStart = -1
+        var lastHit = -1
+        var runScore = 0f
+        var runStrength = 0f
+        var meanR = 0f
+        var meanG = 0f
+        var meanB = 0f
+
+        fun closeRun() {
+            if (runStart >= 0 && lastHit - runStart >= minRun) {
+                total += runScore
+                strength += runStrength
+            }
+            runStart = -1
+        }
+
+        val pixels = image.argb
+        val step = if (axis == Axis.VERTICAL) 1 else image.width
+        val stride = if (axis == Axis.VERTICAL) image.width else 1
+
+        var start = spanStart
+        while (start < spanEnd) {
+            val end = min(start + BLOCK, spanEnd)
+            val size = end - start
+            var sumR = 0
+            var sumG = 0
+            var sumB = 0
+            var index = position * step + start * stride
+            repeat(size) {
+                val a = pixels[index - step]
+                val b = pixels[index]
+                index += stride
+                if (a != b) {
+                    sumR += (b shr 16 and 0xFF) - (a shr 16 and 0xFF)
+                    sumG += (b shr 8 and 0xFF) - (a shr 8 and 0xFF)
+                    sumB += (b and 0xFF) - (a and 0xFF)
+                }
+            }
+            val change = max(abs(sumR), max(abs(sumG), abs(sumB))).toFloat() / size
+            if (change >= MIN_CHANGE && isConsistent(position * step + start * stride, step, stride, size, sumR, sumG, sumB)) {
+                if (runStart >= 0 && (start - lastHit > BLOCK || sumR * meanR + sumG * meanG + sumB * meanB <= 0f)) closeRun()
+                if (runStart < 0) {
+                    runStart = start
+                    runScore = 0f
+                    runStrength = 0f
+                    meanR = 0f
+                    meanG = 0f
+                    meanB = 0f
+                }
+                meanR = meanR * DIRECTION_MEMORY + sumR
+                meanG = meanG * DIRECTION_MEMORY + sumG
+                meanB = meanB * DIRECTION_MEMORY + sumB
+                lastHit = end
+                val squared = change * change
+                runScore += size * squared / (squared + SOFT_CONTRAST * SOFT_CONTRAST)
+                runStrength += size * change
+            }
+            start = end
+        }
+        closeRun()
+        return Line(position, total / spanLength, strength / spanLength)
+    }
+
+    /** Whether enough pixels in the block agree with the average direction of change. */
+    private fun isConsistent(first: Int, step: Int, stride: Int, size: Int, sumR: Int, sumG: Int, sumB: Int): Boolean {
+        val pixels = image.argb
+        var index = first
+        var agreeing = 0
+        repeat(size) {
+            val a = pixels[index - step]
+            val b = pixels[index]
+            index += stride
+            if (a != b) {
+                val dr = (b shr 16 and 0xFF) - (a shr 16 and 0xFF)
+                val dg = (b shr 8 and 0xFF) - (a shr 8 and 0xFF)
+                val db = (b and 0xFF) - (a and 0xFF)
+                if (dr * sumR + dg * sumG + db * sumB > 0) agreeing++
+            }
+        }
+        return agreeing >= size * MIN_AGREEMENT
+    }
+
+    /** Blur spreads one colour step over several pixels. Adds neighbours of the same direction to restore the full step. */
+    private fun wholeStep(axis: Axis, lines: List<Line>, i: Int, spanStart: Int, spanEnd: Int): Float {
+        val line = lines[i]
+        if (line.strength == 0f) return 0f
+        var sum = line.strength
+        for (j in intArrayOf(i - 1, i + 1)) {
+            val other = lines.getOrNull(j) ?: continue
+            if (other.strength > 0f && sameDirection(axis, line.position, other.position, spanStart, spanEnd)) sum += other.strength
+        }
+        return sum
+    }
+
+    private fun isPeak(axis: Axis, lines: List<Line>, steps: FloatArray, i: Int, spanStart: Int, spanEnd: Int): Boolean {
+        val line = lines[i]
+        // In lossless images a real boundary is flat on at least one side, while shadows change on both.
+        val clean by lazy(LazyThreadSafetyMode.NONE) {
+            !compressed && (isFlat(axis, line.position, line.position - 1, spanStart, spanEnd) ||
+                isFlat(axis, line.position, line.position + 1, spanStart, spanEnd))
+        }
+        for (j in max(0, i - NEIGHBOURHOOD)..min(lines.lastIndex, i + NEIGHBOURHOOD)) {
+            if (j == i) continue
+            val other = lines[j]
+            val distance = abs(i - j)
+            val ripple = when {
+                distance <= CLOSE_RIPPLE -> CLOSE_RIPPLE_RATIO
+                distance <= NEAR_RIPPLE -> NEAR_RIPPLE_RATIO
+                else -> FAR_RIPPLE_RATIO
+            }
+            if (steps[i] < steps[j] * CLEAN_RATIO) return false
+            if (steps[i] < steps[j] * ripple && !clean) return false
+
+            // Blurred boundaries spread to neighbours in the same direction, so keep only the strongest.
+            // The two sides of a thin border have little change between them or opposite directions, so keep both.
+            val stronger = other.strength > line.strength || (other.strength == line.strength && j < i)
+            if (stronger && distance <= BLUR_WIDTH &&
+                sameDirection(axis, line.position, other.position, spanStart, spanEnd) &&
+                (min(i, j) + 1 until max(i, j)).none { lines[it].strength < line.strength * GAP_RATIO }
+            ) return false
+        }
+        return true
+    }
+
+    /** Whether [q] barely changes in the blocks where [p] changes clearly. */
+    private fun isFlat(axis: Axis, p: Int, q: Int, spanStart: Int, spanEnd: Int): Boolean {
+        val length = if (axis == Axis.VERTICAL) image.width else image.height
+        if (q <= 0 || q >= length) return true
+        val pixels = image.argb
+        val step = if (axis == Axis.VERTICAL) 1 else image.width
+        val stride = if (axis == Axis.VERTICAL) image.width else 1
+        var active = 0
+        var flat = 0
+        var start = spanStart
+        while (start < spanEnd) {
+            val end = min(start + BLOCK, spanEnd)
+            var changeP = 0
+            var changeQ = 0
+            for (i in start until end) {
+                changeP += colorChange(pixels[(p - 1) * step + i * stride], pixels[p * step + i * stride])
+                changeQ += colorChange(pixels[(q - 1) * step + i * stride], pixels[q * step + i * stride])
+            }
+            if (changeP >= MIN_CHANGE * (end - start)) {
+                active++
+                if (changeQ < FLAT_CHANGE * (end - start)) flat++
+            }
+            start = end
+        }
+        return flat >= active * FLAT_SHARE
+    }
+
+    private fun sameDirection(axis: Axis, p: Int, q: Int, spanStart: Int, spanEnd: Int): Boolean {
+        val pixels = image.argb
+        val step = if (axis == Axis.VERTICAL) 1 else image.width
+        val stride = if (axis == Axis.VERTICAL) image.width else 1
+        var sum = 0L
+        for (i in spanStart until spanEnd) {
+            val pi = p * step + i * stride
+            val qi = q * step + i * stride
+            for (shift in 0..16 step 8) {
+                val dp = (pixels[pi] shr shift and 0xFF) - (pixels[pi - step] shr shift and 0xFF)
+                val dq = (pixels[qi] shr shift and 0xFF) - (pixels[qi - step] shr shift and 0xFF)
+                sum += dp * dq
+            }
+        }
+        return sum > 0
+    }
+
+    private companion object {
+        /** Number of pixels averaged together. */
+        const val BLOCK = 8
+
+        /** Colour changes below this after averaging count as noise (0 to 255). */
+        const val MIN_CHANGE = 3f
+
+        /** At least this share of a block must change in the same direction. */
+        const val MIN_AGREEMENT = 0.9f
+
+        /** Colour change at which the score reaches one half. */
+        const val SOFT_CONTRAST = 8f
+
+        /** Shortest accepted run, slightly longer than strokes of common body text. */
+        const val MIN_RUN = 48
+
+        const val DIRECTION_MEMORY = 0.7f
+
+        /** Minimum length of a boundary in pixels, weighted by clarity. */
+        const val MIN_WEIGHT = 30f
+        const val BLUR_WIDTH = 3
+
+        /** If the change between two boundaries drops below this share of the weaker one, they are separate. */
+        const val GAP_RATIO = 0.5f
+
+        /** Reach of compression ripples. JPEG chroma blocks are at most 16 pixels. */
+        const val NEIGHBOURHOOD = 16
+        const val CLOSE_RIPPLE = 2
+        const val CLOSE_RIPPLE_RATIO = 0.6f
+        const val NEAR_RIPPLE = 8
+        const val NEAR_RIPPLE_RATIO = 0.5f
+        const val FAR_RIPPLE_RATIO = 0.25f
+
+        /** In lossless images, a weak boundary only needs this share of the strongest change nearby. */
+        const val CLEAN_RATIO = 0.05f
+        const val FLAT_CHANGE = 0.5f
+        const val FLAT_SHARE = 0.6f
+
+        /** Weighted length at which a boundary is long enough. Longer ones gain nothing. */
+        const val LONG_ENOUGH = 200f
+
+        /** Boundaries below this share of the longest weighted length nearby are not snapped to. */
+        const val WEAK_RATIO = 0.3f
+    }
+}
+
+private const val TILE = 16
+
+/**
+ * Tells whether an image had lossy compression.
+ *
+ * Looks only at tiles with strong changes, such as around text and borders. In lossless screenshots the
+ * background of those tiles is perfectly uniform, while compression leaves small ripples. The median limits the
+ * effect of photos. Lossless screenshots that are mostly photo may be misjudged, which only hides faint edges.
+ */
+internal fun looksCompressed(image: PixelImage): Boolean {
+    val columns = image.width / TILE
+    val rows = image.height / TILE
+    val every = max(1, columns * rows / 6000)
+    val shares = ArrayList<Float>()
+    for (tile in 0 until columns * rows step every) {
+        val left = tile % columns * TILE
+        val top = tile / columns * TILE
+        var equal = 0
+        var slight = 0
+        var strong = 0
+        for (y in top until top + TILE) for (x in left + 1 until left + TILE) {
+            val index = y * image.width + x
+            val change = colorChange(image.argb[index - 1], image.argb[index])
+            if (change == 0) equal++ else if (change <= 4) slight++ else if (change >= 40) strong++
+        }
+        if (strong >= 4) shares += equal / (equal + slight + 1f)
+    }
+    if (shares.size < 8) return false
+    shares.sort()
+    return shares[shares.size / 2] < 0.8f
+}
+
+/** The largest change among the three colour channels. */
+private fun colorChange(a: Int, b: Int): Int {
+    if (a == b) return 0
+    return max(
+        abs((b shr 16 and 0xFF) - (a shr 16 and 0xFF)),
+        max(abs((b shr 8 and 0xFF) - (a shr 8 and 0xFF)), abs((b and 0xFF) - (a and 0xFF))),
+    )
+}
