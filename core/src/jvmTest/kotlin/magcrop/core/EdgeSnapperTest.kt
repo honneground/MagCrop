@@ -11,6 +11,39 @@ class EdgeSnapperTest {
         PixelImage(600, 200, IntArray(600 * 200) { if (it % 600 in 300 until 330) 0x202020 else 0xFFFFFF }),
     )
 
+    /** A white area from 200 to 400 whose sides end inside pixels 199 and 400, with a thin line at 500. */
+    private val smooth = EdgeDetector(
+        PixelImage(600, 100, IntArray(60_000) { i ->
+            when (i % 600) {
+                199, 400 -> 0x808080
+                in 200..399 -> 0xFFFFFF
+                500 -> 0x808080
+                else -> 0x101010
+            }
+        }),
+    )
+
+    @Test
+    fun `half-covered pixels stay outside the crop`() {
+        fun release(edge: CropEdge, at: Float) = EdgeSnapper(smooth, edge.axis, 600, keepsAfter = edge.keepsAfter).drag(at, 1f, 0..99).position
+        assertEquals(200, release(CropEdge.LEFT, 196f))
+        assertEquals(400, release(CropEdge.RIGHT, 404f))
+        // Keeping the dark side instead moves the edge to the other side of the mixed pixel.
+        assertEquals(199, release(CropEdge.RIGHT, 203f))
+        assertEquals(401, release(CropEdge.LEFT, 397f))
+        // A thin line is not a mix, so both of its sides can be reached.
+        assertEquals(500, release(CropEdge.LEFT, 498f))
+        assertEquals(501, release(CropEdge.LEFT, 503f))
+    }
+
+    @Test
+    fun `an edge beside a half-covered pixel can leave it`() {
+        val snapper = EdgeSnapper(smooth, Axis.VERTICAL, 600, start = 200, keepsAfter = true)
+        assertEquals(204, snapper.drag(204f, 1f, 0..99).position)
+        assertEquals(230, snapper.drag(230f, 1f, 0..99).position)
+        assertEquals(200, snapper.drag(205f, 1f, 0..99).position)
+    }
+
     private fun snapper() = EdgeSnapper(detector, Axis.VERTICAL, 600)
 
     @Test

@@ -3,9 +3,15 @@
 An image cropper for Android and desktop with magnetic edges, tuned for screenshots. Drag close to a boundary in the image and the crop snaps to it, then apply the same crop to many images at once.
 
 - **Magnetic edges**: edges and corners snap to boundaries in the image, with a loupe and single-pixel buttons for the rest.
+- **Tap to select**: a tap selects the card, picture or list row around it, and tapping again steps outwards.
 - **Batches**: decide on the first image and all others reuse its crop. "Snap each" looks up the edges again in every image instead, and lists unclear ones for review.
 - **Free corners**: crop tilted or skewed content, such as a photographed page. Corners snap to slanted lines and the result is straightened into a rectangle.
+- **Saved crops**: keep frequently used crops and apply them to other images of the same size.
 - **Phones, tablets and desktop**: controls move beside the image in wide windows.
+
+## Download
+
+The [latest release](https://github.com/honneground/MagCrop/releases/latest) has an APK for Android 10 or later and a portable version for Windows.
 
 ## Status
 

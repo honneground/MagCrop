@@ -27,21 +27,33 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import io.github.vinceglb.filekit.FileKit
+import io.github.vinceglb.filekit.dialogs.FileKitDialogParent
+import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
+import io.github.vinceglb.filekit.dialogs.FileKitMode
+import io.github.vinceglb.filekit.dialogs.FileKitType
+import io.github.vinceglb.filekit.dialogs.openFilePicker
+import io.github.vinceglb.filekit.dialogs.FileKitPickerException
 import java.awt.Dimension
-import java.awt.FileDialog
-import java.awt.Frame
+import java.awt.Window
 import java.io.File
 import java.net.URI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import magcrop.core.Axis
 import magcrop.ui.App
 import magcrop.ui.CropController
 import magcrop.ui.LocalImageStore
 import magcrop.ui.MagCropTheme
+import magcrop.ui.Notice
 import magcrop.ui.Screen
 import magcrop.ui.resources.Res
 import magcrop.ui.resources.app_name
 import magcrop.ui.resources.drop_hint
 import magcrop.ui.resources.ic_app
+import magcrop.ui.resources.pick
+import magcrop.ui.resources.pick_failed
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -52,16 +64,20 @@ fun main(args: Array<String>) = application {
     val scope = rememberCoroutineScope()
     val store = remember { FileStore(File(picturesFolder(), "MagCrop")) }
     val controller = remember { CropController(store, SettingsFile(File(settingsFolder(), "saved-crops.txt")), scope) }
+    val picker = remember { FilePicker(controller, store, scope) }
     LaunchedEffect(Unit) { controller.open(args.map(::File)) }
     Window(
         onCloseRequest = ::exitApplication,
         state = rememberWindowState(position = WindowPosition.PlatformDefault, size = DpSize(1100.dp, 760.dp)),
         title = stringResource(Res.string.app_name),
         icon = painterResource(Res.drawable.ic_app),
-        onKeyEvent = { onKey(it, controller) { controller.open(pickFiles(null)) } },
+        onKeyEvent = { onKey(it, controller, picker::open) },
     ) {
-        LaunchedEffect(Unit) { window.minimumSize = Dimension(420, 560) }
-        MagCrop(controller, store) { controller.open(pickFiles(window)) }
+        LaunchedEffect(Unit) {
+            window.minimumSize = Dimension(420, 560)
+            picker.parent = window
+        }
+        MagCrop(controller, store, picker::open)
     }
 }
 
@@ -93,15 +109,30 @@ private fun CropController.open(files: List<File>) = open(
 
 private val File.isImage get() = isFile && extension.lowercase() in extensions
 
-private fun pickFiles(parent: Frame?): List<File> {
-    val dialog = FileDialog(parent, null as String?, FileDialog.LOAD).apply {
-        isMultipleMode = true
-        // Windows only understands the pattern, other systems only the filter.
-        file = extensions.joinToString(";") { "*.$it" }
-        setFilenameFilter { folder, name -> File(folder, name).isImage }
-        isVisible = true
+/** Shows the file dialog of the system. */
+private class FilePicker(private val controller: CropController, private val store: FileStore, private val scope: CoroutineScope) {
+    var parent: Window? = null
+    private var isOpen = false
+
+    fun open() {
+        if (isOpen) return
+        isOpen = true
+        scope.launch {
+            try {
+                val files = FileKit.openFilePicker(
+                    FileKitType.File(extensions),
+                    FileKitMode.Multiple(),
+                    dialogSettings = FileKitDialogSettings(getString(Res.string.pick), parent?.let { FileKitDialogParent.awt(it) }),
+                )
+                controller.open(files.orEmpty().map { it.file })
+            } catch (e: FileKitPickerException) {
+                store.warn("Could not show the file dialog", e)
+                controller.notice = Notice(Res.string.pick_failed)
+            } finally {
+                isOpen = false
+            }
+        }
     }
-    return dialog.files.toList()
 }
 
 /** Escape goes back, arrow keys move the selected edge, by 10 pixels with Shift. */

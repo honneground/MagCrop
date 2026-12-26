@@ -23,12 +23,12 @@ public data class CropRect(val left: Int, val top: Int, val right: Int, val bott
         left >= 0 && top >= 0 && right <= size.width && bottom <= size.height
 }
 
-/** One edge of the crop rectangle. */
-public enum class CropEdge(public val axis: Axis) {
-    LEFT(Axis.VERTICAL),
-    TOP(Axis.HORIZONTAL),
-    RIGHT(Axis.VERTICAL),
-    BOTTOM(Axis.HORIZONTAL),
+/** One edge of the crop rectangle. [keepsAfter] tells whether the crop keeps the pixels after the edge or before it. */
+public enum class CropEdge(public val axis: Axis, public val keepsAfter: Boolean) {
+    LEFT(Axis.VERTICAL, true),
+    TOP(Axis.HORIZONTAL, true),
+    RIGHT(Axis.VERTICAL, false),
+    BOTTOM(Axis.HORIZONTAL, false),
 }
 
 /** Current position of an edge. */

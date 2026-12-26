@@ -106,7 +106,8 @@ public class AreaFinder(detector: EdgeDetector) {
         val span = result.spanAlong(edge)
         val better = detector.candidates(edge.axis, position - REFINE..position + REFINE, span)
             .maxWithOrNull(compareBy({ it.score }, { -abs(it.position - position) }))
-        if (better == null) result else result.moved(edge, better.position, size)
+        if (better == null) return@fold result
+        result.moved(edge, detector.withoutBlend(edge.axis, better.position, span, edge.keepsAfter), size)
     }
 
     private companion object {

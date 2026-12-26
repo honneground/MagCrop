@@ -216,7 +216,7 @@ private fun grabEdges(editor: Editor, corners: List<Offset>, point: Offset, radi
     val before = state.crop
     val size = editor.image.size
     val snappers = edges.associateWith {
-        EdgeSnapper(editor.image.detector, it.axis, if (it.axis == Axis.VERTICAL) size.width else size.height, before[it])
+        EdgeSnapper(editor.image.detector, it.axis, if (it.axis == Axis.VERTICAL) size.width else size.height, before[it], it.keepsAfter)
     }
     return Grab(edges.mapTo(HashSet()) { it.side }) { shift, pixelsPerDp ->
         state.selected = edges.first()

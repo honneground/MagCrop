@@ -34,10 +34,13 @@ private class Tally(val name: String) {
     var total = 0
     var exact = 0
     var near = 0
+
+    /** Also counts the other side of a pixel that mixes both areas, because the real edge lies inside it. */
+    var shared = 0
     val misses = sortedMapOf<String, Int>()
 
-    override fun toString() = "%s: exact %.1f%%, within 1 px %.1f%% (%d tries)"
-        .format(name, 100.0 * exact / total, 100.0 * near / total, total)
+    override fun toString() = "%s: exact %.1f%%, with either side of mixed pixels %.1f%%, within 1 px %.1f%% (%d tries)"
+        .format(name, 100.0 * exact / total, 100.0 * shared / total, 100.0 * near / total, total)
 }
 
 /** Turns an original into a test image. [scale] applies to its coordinates. */
@@ -99,8 +102,8 @@ private fun check(file: File, labels: List<Label>, output: File, tallies: List<T
             val length = if (edge.axis == Axis.VERTICAL) pixels.width else pixels.height
             val full = 0 until if (edge.axis == Axis.VERTICAL) pixels.height else pixels.width
             for ((j, span) in listOf(edge.span ?: full, full).withIndex()) {
-                measure(edge, edges, length, span, tallies[4 * i + j]) { detector.snap(edge.axis, it, SNAP_RADIUS, span)?.position }
-                measure(edge, edges, length, span, tallies[4 * i + j + 2]) { drag(detector, edge, length, it, span, pixelsPerDp) }
+                measure(detector, edge, edges, length, span, tallies[4 * i + j]) { detector.snap(edge.axis, it, SNAP_RADIUS, span)?.position }
+                measure(detector, edge, edges, length, span, tallies[4 * i + j + 2]) { drag(detector, edge, length, it, span, pixelsPerDp) }
             }
         }
     }
@@ -108,7 +111,7 @@ private fun check(file: File, labels: List<Label>, output: File, tallies: List<T
 }
 
 /** Lets go at several positions near [edge]. If another labelled boundary is closer, that one is correct. */
-private fun measure(edge: Label, all: List<Label>, length: Int, span: IntRange, tally: Tally, snap: (Float) -> Int?) {
+private fun measure(detector: EdgeDetector, edge: Label, all: List<Label>, length: Int, span: IntRange, tally: Tally, snap: (Float) -> Int?) {
     // Image borders can always be snapped to, so they are correct targets too.
     val neighbours = all.filter { it.axis == edge.axis && it.overlaps(span) }.map { it.position } + 0 + length
     for (offset in OFFSETS) {
@@ -116,8 +119,11 @@ private fun measure(edge: Label, all: List<Label>, length: Int, span: IntRange, 
         val distance = neighbours.minOf { abs(it - raw) }
         val snapped = snap(raw.toFloat())
         val error = snapped?.let { s -> neighbours.filter { abs(it - raw) == distance }.minOf { abs(it - s) } }
+        val sides = listOf(true, false).map { detector.withoutBlend(edge.axis, edge.position, span, it) }
+        val isShared = sides[0] != sides[1] && snapped in sides && abs(edge.position - raw) == distance
         synchronized(tally) {
             tally.total++
+            if (error == 0 || isShared) tally.shared++
             if (error == 0) tally.exact++
             if (error != null && error <= 1) tally.near++
             if (error == 0) return@synchronized
@@ -129,7 +135,7 @@ private fun measure(edge: Label, all: List<Label>, length: Int, span: IntRange, 
 /** Drags an edge from the nearer image border to [raw], as a finger would with the whole image on screen. */
 private fun drag(detector: EdgeDetector, edge: Label, length: Int, raw: Float, span: IntRange, pixelsPerDp: Float): Int {
     val start = if (edge.position > length / 2) length else 0
-    val snapper = EdgeSnapper(detector, edge.axis, length, start)
+    val snapper = EdgeSnapper(detector, edge.axis, length, start, keepsAfter = start == 0)
     val steps = maxOf(1, (abs(raw - start) / 12).toInt())
     return (1..steps).map { snapper.drag(start + (raw - start) * it / steps, pixelsPerDp, span) }.last().position
 }

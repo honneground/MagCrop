@@ -125,9 +125,9 @@ public class EdgeDetector(internal val image: PixelImage) {
      * Returns the boundary that attracts [raw] most, or null if none reaches it.
      *
      * Image borders and long, clear boundaries reach [radius] pixels. Short or faint ones, such as lines inside
-     * an icon, reach less far and lose to stronger ones at the same distance. [except] is left out.
+     * an icon, reach less far and lose to stronger ones at the same distance. Positions to [skip] are left out.
      */
-    public fun snap(axis: Axis, raw: Float, radius: Float, span: IntRange, except: Int? = null): SnapTarget? {
+    public fun snap(axis: Axis, raw: Float, radius: Float, span: IntRange, skip: (Int) -> Boolean = { false }): SnapTarget? {
         val length = if (axis == Axis.VERTICAL) image.width else image.height
         val crossLength = if (axis == Axis.VERTICAL) image.height else image.width
         val spanLength = min(span.last + 1, crossLength) - max(span.first, 0)
@@ -136,8 +136,55 @@ public class EdgeDetector(internal val image: PixelImage) {
                 val isBorder = it.position == 0 || it.position == length
                 SnapTarget(it.position, if (isBorder) 1f else (it.score * spanLength / LONG_ENOUGH).coerceIn(MIN_PULL, 1f))
             }
-            .filter { it.position != except && abs(it.position - raw) <= radius * it.pull }
+            .filter { abs(it.position - raw) <= radius * it.pull && !skip(it.position) }
             .minByOrNull { abs(it.position - raw) / it.pull }
+    }
+
+    /**
+     * Moves a boundary so that no half-covered pixels stay in the crop.
+     *
+     * Smooth edges often end inside a pixel, which then shows a mix of both colours. Both of its sides are
+     * equally close to the real edge, but only one leaves no faint line. [keepsAfter] is true for left and top edges,
+     * which keep what follows them. Boundaries without such a pixel are returned unchanged.
+     */
+    public fun withoutBlend(axis: Axis, position: Int, span: IntRange, keepsAfter: Boolean): Int {
+        val mixed = when {
+            isBlend(axis, position, span) -> position
+            isBlend(axis, position - 1, span) -> position - 1
+            else -> return position
+        }
+        return if (keepsAfter) mixed + 1 else mixed
+    }
+
+    /** Whether the line of pixels at [at] is a mix of two uniform areas beside it. */
+    private fun isBlend(axis: Axis, at: Int, span: IntRange): Boolean {
+        val length = if (axis == Axis.VERTICAL) image.width else image.height
+        val crossLength = if (axis == Axis.VERTICAL) image.height else image.width
+        if (at < 2 || at > length - 3) return false
+        val step = if (axis == Axis.VERTICAL) 1 else image.width
+        val stride = if (axis == Axis.VERTICAL) image.width else 1
+        val pixels = image.argb
+        var changed = 0
+        var mixed = 0
+        for (i in max(0, span.first)..min(span.last, crossLength - 1)) {
+            val index = at * step + i * stride
+            val before = pixels[index - step]
+            val after = pixels[index + step]
+            if (colorChange(before, after) < MIN_BLEND) continue
+            changed++
+            val flat = colorChange(pixels[index - 2 * step], before) <= UNIFORM && colorChange(after, pixels[index + 2 * step]) <= UNIFORM
+            if (flat && isBetween(pixels[index], before, after)) mixed++
+        }
+        return changed >= MIN_RUN / 2 && mixed >= changed * BLEND_SHARE
+    }
+
+    private fun isBetween(color: Int, a: Int, b: Int): Boolean {
+        for (shift in 0..16 step 8) {
+            val from = a shr shift and 0xFF
+            val to = b shr shift and 0xFF
+            if ((color shr shift and 0xFF) !in min(from, to) - 1..max(from, to) + 1) return false
+        }
+        return colorChange(a, color) >= MIN_CHANGE && colorChange(color, b) >= MIN_CHANGE
     }
 
     /** The parts of a boundary line where the colour clearly changes, along the whole image. */
@@ -328,6 +375,15 @@ public class EdgeDetector(internal val image: PixelImage) {
         const val CLEAN_RATIO = 0.05f
         const val FLAT_CHANGE = 0.5f
         const val FLAT_SHARE = 0.6f
+
+        /** Smallest colour difference between two areas for a pixel in between to count as a mix. */
+        const val MIN_BLEND = 8
+
+        /** Colour changes up to this still count as a uniform area. */
+        const val UNIFORM = 2
+
+        /** Share of a boundary that must be mixed. The rest may be text or pictures touching it. */
+        const val BLEND_SHARE = 0.6f
 
         /** Weighted length at which a boundary has its full pull. Longer ones gain nothing. */
         const val LONG_ENOUGH = 200f

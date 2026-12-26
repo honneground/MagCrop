@@ -24,6 +24,7 @@ dependencies {
     implementation("org.jetbrains.compose.ui:ui:1.13.0")
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
+    implementation("io.github.vinceglb:filekit-dialogs:0.17.1")
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.compose.ui:ui-test:1.13.0")
 }
@@ -41,6 +42,8 @@ compose.desktop {
             packageName = "MagCrop"
             packageVersion = providers.gradleProperty("magcrop.version").get()
             description = "Magnetic image cropping"
+            // Suggested by the suggestRuntimeModules task.
+            modules("java.instrument", "jdk.security.auth", "jdk.unsupported")
             // macOS does not accept versions below 1.
             macOS { packageVersion = "1.0.0" }
             windows { iconFile = file("icons/icon.ico") }

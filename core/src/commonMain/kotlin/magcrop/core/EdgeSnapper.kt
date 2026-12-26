@@ -11,6 +11,7 @@ public data class DragResult(val position: Int, val snapped: Boolean, val justSn
  * The feel of dragging one crop edge: it snaps near a boundary and lets go only further away.
  *
  * Create a new one for each drag. [start] is the edge's original position, which does not hold it until it has left.
+ * [keepsAfter] is true for left and top edges and false for the others, so that half-covered pixels stay outside the crop.
  * Distances are in dp, so zooming in makes snapping finer. They apply to strong boundaries and shrink for weak ones.
  */
 public class EdgeSnapper(
@@ -18,6 +19,7 @@ public class EdgeSnapper(
     private val axis: Axis,
     private val length: Int,
     private val start: Int? = null,
+    private val keepsAfter: Boolean? = null,
     private val enterDp: Float = 12f,
     private val exitDp: Float = 18f,
 ) {
@@ -40,7 +42,7 @@ public class EdgeSnapper(
         }
         val previous = held
         if (start != null && abs(raw - start) > enterDp * pixelsPerDp) departed = true
-        val found = detector.snap(axis, raw, enterDp * pixelsPerDp, span, except = start.takeIf { !departed })
+        val found = detector.snap(axis, raw, enterDp * pixelsPerDp, span) { !departed && final(it, span) == start }
         val next = if (previous != null && abs(raw - previous.position) <= exitDp * pixelsPerDp * previous.pull) {
             // Another boundary takes over once it is slightly closer. The margin stops flicker from a trembling
             // finger, and shrinks with the gap so that every one of several close boundaries can be reached.
@@ -50,8 +52,11 @@ public class EdgeSnapper(
             found
         }
         held = next
-        return DragResult(next?.position ?: free, next != null, next != null && next.position != previous?.position)
+        return DragResult(next?.let { final(it.position, span) } ?: free, next != null, next != null && next.position != previous?.position)
     }
+
+    private fun final(position: Int, span: IntRange) =
+        if (keepsAfter == null) position else detector.withoutBlend(axis, position, span, keepsAfter)
 
     private companion object {
         const val SWITCH_SHARE = 0.125f
