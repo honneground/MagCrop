@@ -23,6 +23,7 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.EncodedOrigin
+import org.jetbrains.skia.FilterTileMode
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Matrix33
@@ -114,7 +115,11 @@ private fun Bitmap.cropped(crop: CropShape): Bitmap {
     val result = newBitmap(width, height, imageInfo)
     when (crop) {
         is CropRect -> drawTo(result, Matrix33.makeTranslate(-crop.left.toFloat(), -crop.top.toFloat()), SamplingMode.DEFAULT)
-        is CropQuad -> drawTo(result, crop.toOutput().let { m -> Matrix33(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]) }, SamplingMode.LINEAR)
+        is CropQuad -> Image.makeFromBitmap(this).use { image ->
+            // Beyond the image, its border pixels are repeated.
+            val matrix = crop.toOutput().let { m -> Matrix33(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]) }
+            Canvas(result).concat(matrix).drawPaint(Paint().apply { shader = image.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, SamplingMode.LINEAR) })
+        }
     }
     return result
 }

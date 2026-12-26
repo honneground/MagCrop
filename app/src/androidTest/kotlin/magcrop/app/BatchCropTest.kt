@@ -206,6 +206,27 @@ class BatchCropTest {
     }
 
     @Test
+    fun beyondTheImageTheBorderPixelsAreRepeated() {
+        val bitmap = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888)
+        for ((i, color) in listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW).withIndex()) {
+            for (y in 0 until 200) for (x in 0 until 200) bitmap.setPixel(x + i % 2 * 200, y + i / 2 * 200, color)
+        }
+        val content = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        open(List(2) { file(content) })
+        val state = awaitEditor().state
+        onMain {
+            state.setFree(true)
+            state.reshape(CropQuad(listOf(Point(-60f, -40f), Point(460f, -20f), Point(440f, 430f), Point(-50f, 450f))))
+        }
+        val results = export().results.map(::decode)
+        assertEquals(2, results.size)
+        for (result in results) assertEquals(
+            listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW),
+            listOf(0 to 0, result.width - 1 to 0, 0 to result.height - 1, result.width - 1 to result.height - 1).map { (x, y) -> result.getPixel(x, y) },
+        )
+    }
+
+    @Test
     fun anUprightFreeCropMatchesTheOriginalPixels() {
         val source = image(300, 600, seed = 4)
         open(listOf(source, image(300, 600)))

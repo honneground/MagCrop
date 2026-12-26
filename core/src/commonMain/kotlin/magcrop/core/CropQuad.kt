@@ -30,8 +30,35 @@ public data class CropQuad(val corners: List<Point>) : CropShape {
         require(corners.size == 4) { "A quad has four corners" }
     }
 
-    override fun fits(size: ImageSize): Boolean =
-        corners.all { it.x in -EPSILON..size.width + EPSILON && it.y in -EPSILON..size.height + EPSILON }
+    /** Corners may lie somewhat outside the image, where the content is cut off. The result repeats the border pixels there. */
+    override fun fits(size: ImageSize): Boolean {
+        val x = size.width * MAX_OUTSIDE + EPSILON
+        val y = size.height * MAX_OUTSIDE + EPSILON
+        return corners.all { it.x in -x..size.width + x && it.y in -y..size.height + y }
+    }
+
+    /** Where corners may move: inside the image, and beyond those of its borders that the crop already crosses. */
+    internal fun room(size: ImageSize): Room {
+        val x = size.width * MAX_OUTSIDE
+        val y = size.height * MAX_OUTSIDE
+        return Room(
+            if (corners.any { it.x < -EPSILON }) -x else 0f, if (corners.any { it.y < -EPSILON }) -y else 0f,
+            size.width + if (corners.any { it.x > size.width + EPSILON }) x else 0f,
+            size.height + if (corners.any { it.y > size.height + EPSILON }) y else 0f,
+        )
+    }
+
+    internal class Room(private val left: Float, private val top: Float, private val right: Float, private val bottom: Float) {
+        fun nearest(point: Point) = Point(point.x.coerceIn(left, right), point.y.coerceIn(top, bottom))
+        operator fun contains(quad: CropQuad) = quad.corners.all { it.distanceTo(nearest(it)) <= EPSILON }
+
+        /** The largest factor up to 1 by which [arm] can be multiplied to stay inside from [center]. */
+        fun scale(center: Point, arm: Point): Float {
+            fun along(position: Float, arm: Float, low: Float, high: Float) =
+                if (arm > 0) (high - position) / arm else if (arm < 0) (low - position) / arm else 1f
+            return min(along(center.x, arm.x, left, right), along(center.y, arm.y, top, bottom)).coerceIn(0f, 1f)
+        }
+    }
 
     /** The longer of each pair of opposite sides, so no detail is lost. */
     override val outputSize: ImageSize
@@ -65,20 +92,16 @@ public data class CropQuad(val corners: List<Point>) : CropShape {
             return (atan2(direction.y, direction.x) * 180 / PI).toFloat()
         }
 
-    /** Turns around the centre and shrinks just enough to stay inside the image. */
+    /** Turns around the centre and shrinks just enough to stay inside the image, or inside the [room] beyond it. */
     public fun rotated(degrees: Float, size: ImageSize): CropQuad {
         val angle = degrees * PI / 180
         val c = cos(angle).toFloat()
         val s = sin(angle).toFloat()
         val center = corners.reduce(Point::plus) * 0.25f
         val arms = corners.map { (it - center).let { d -> Point(d.x * c - d.y * s, d.x * s + d.y * c) } }
-        fun room(position: Float, arm: Float, length: Int) = when {
-            arm > 0 -> (length - position) / arm
-            arm < 0 -> position / -arm
-            else -> 1f
-        }
-        val scale = arms.minOf { min(room(center.x, it.x, size.width), room(center.y, it.y, size.height)) }.coerceIn(0f, 1f)
-        return CropQuad(arms.map { center + it * scale }.map { Point(it.x.coerceIn(0f, size.width.toFloat()), it.y.coerceIn(0f, size.height.toFloat())) })
+        val room = room(size)
+        val scale = arms.minOf { room.scale(center, it) }
+        return CropQuad(arms.map { room.nearest(center + it * scale) })
     }
 
     /**
@@ -116,6 +139,9 @@ public data class CropQuad(val corners: List<Point>) : CropShape {
 
     private companion object {
         const val EPSILON = 0.01f
+
+        /** How far corners may lie outside the image, as a share of its width or height. */
+        const val MAX_OUTSIDE = 0.25f
 
         /** Smallest sine of a corner's angle, about 6 degrees away from flat. */
         const val MIN_CORNER = 0.1f

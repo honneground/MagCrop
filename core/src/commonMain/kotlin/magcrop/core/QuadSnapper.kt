@@ -37,6 +37,7 @@ public class QuadSnapper(
 ) {
     private val image = detector.image
     private val size = ImageSize(image.width, image.height)
+    private val room = start.room(size)
     private var last = start
     private var held: CropQuad? = null
     private var signalled: CropQuad? = null
@@ -57,7 +58,7 @@ public class QuadSnapper(
         if (distance(free, start) > reach) departed = true
         val previous = held
         val found = snap(free, reach)
-            ?.takeIf { it.isUsable() && it.fits(size) && distance(it, free) <= reach && (departed || distance(it, start) > SAME_PLACE) }
+            ?.takeIf { it.isUsable() && it in room && distance(it, free) <= reach && (departed || distance(it, start) > SAME_PLACE) }
         val next = when {
             previous == null || distance(previous, free) > reach -> found
             found == null -> previous
@@ -73,7 +74,7 @@ public class QuadSnapper(
         if (snapped) signalled = next else if (next == null) signalled = null
         // Between hold and reach, the crop gets to the line faster than the finger, without a jump.
         val quad = if (next == null || snapped) next ?: free else next.towards(free, attract(distance, hold, reach) / distance)
-        return QuadDrag(quad.takeIf { it.isUsable() && it.fits(size) } ?: free, snapped, signals)
+        return QuadDrag(quad.takeIf { it.isUsable() && it in room } ?: free, snapped, signals)
     }
 
     /** A place where the handle can rest at the strong level. */
@@ -93,7 +94,7 @@ public class QuadSnapper(
             is QuadHandle.Corner -> start.corners[handle.index]
             is QuadHandle.Side -> grabbed ?: ((start.corners[handle.index] + start.corners[(handle.index + 1) % 4]) * 0.5f)
         }
-        val finger = (from + shift).let { Point(it.x.coerceIn(0f, size.width.toFloat()), it.y.coerceIn(0f, size.height.toFloat())) }
+        val finger = room.nearest(from + shift)
         val nearest = rests.minByOrNull { it.distanceTo(finger) } ?: return QuadDrag(start, snapped = false, justSnapped = false)
         val previous = resting
         // Halfway between two lines, a trembling finger must not switch back and forth.
@@ -129,7 +130,7 @@ public class QuadSnapper(
 
     private fun restsOfSide(index: Int): List<Rest> = linesAlong(index).mapNotNull { line ->
         val direction = line.to - line.from
-        val quad = withSide(start, index, line.from, direction)?.within(size)?.takeIf { it.isUsable() } ?: return@mapNotNull null
+        val quad = withSide(start, index, line.from, direction)?.inside()?.takeIf { it.isUsable() } ?: return@mapNotNull null
         // The line must be visible along a good part of the side, not only somewhere on its extension.
         val from = quad.corners[index]
         val side = quad.corners[(index + 1) % 4] - from
@@ -140,7 +141,7 @@ public class QuadSnapper(
         val unit = direction.unit()
         Rest(listOf(line), { abs(unit cross (it - line.from)) }) {
             val exact = line.exact
-            withSide(start, index, exact.from, exact.to - exact.from)?.within(size)?.takeIf { it.isUsable() } ?: quad
+            withSide(start, index, exact.from, exact.to - exact.from)?.inside()?.takeIf { it.isUsable() } ?: quad
         }
     }
 
@@ -151,11 +152,11 @@ public class QuadSnapper(
         val towardsAfter = start.corners[(index + 1) % 4]
         return before.flatMap { first ->
             after.mapNotNull { second ->
-                val meeting = first.meet(second)?.within(size) ?: return@mapNotNull null
+                val meeting = first.meet(second)?.inside() ?: return@mapNotNull null
                 if (!first.startsAt(meeting, towardsBefore) || !second.startsAt(meeting, towardsAfter)) return@mapNotNull null
                 val quad = start.withCorner(index, meeting).takeIf { it.isUsable() } ?: return@mapNotNull null
                 Rest(listOf(first, second), meeting::distanceTo) {
-                    first.exact.meet(second.exact)?.within(size)?.let { start.withCorner(index, it) }?.takeIf { it.isUsable() } ?: quad
+                    first.exact.meet(second.exact)?.inside()?.let { start.withCorner(index, it) }?.takeIf { it.isUsable() } ?: quad
                 }
             }
         }
@@ -173,13 +174,10 @@ public class QuadSnapper(
     private fun ImageLine.meet(other: ImageLine) = intersection(from, to - from, other.from, other.to - other.from)
     private fun Point.unit() = this * (1 / hypot(x, y))
 
-    /** Null if the position is clearly outside the image. Rounding errors are corrected. */
-    private fun Point.within(size: ImageSize): Point? {
-        val inside = Point(x.coerceIn(0f, size.width.toFloat()), y.coerceIn(0f, size.height.toFloat()))
-        return inside.takeIf { distanceTo(it) < SAME_PLACE }
-    }
+    /** Null if the position is clearly outside. Rounding errors are corrected. */
+    private fun Point.inside(): Point? = room.nearest(this).takeIf { distanceTo(it) < SAME_PLACE }
 
-    private fun CropQuad.within(size: ImageSize): CropQuad? = CropQuad(corners.map { it.within(size) ?: return null })
+    private fun CropQuad.inside(): CropQuad? = CropQuad(corners.map { it.inside() ?: return null })
 
     private fun CropQuad.towards(other: CropQuad, share: Float) =
         (0..3).fold(this) { quad, i -> quad.withCorner(i, corners[i] + (other.corners[i] - corners[i]) * share) }
@@ -199,16 +197,14 @@ public class QuadSnapper(
     /** Null if the crop would become unusable. */
     private fun move(shift: Point): CropQuad? = when (handle) {
         is QuadHandle.Corner -> {
-            val corner = start.corners[handle.index] + shift
-            start.withCorner(handle.index, Point(corner.x.coerceIn(0f, size.width.toFloat()), corner.y.coerceIn(0f, size.height.toFloat())))
-                .takeIf { it.isUsable() }
+            start.withCorner(handle.index, room.nearest(start.corners[handle.index] + shift)).takeIf { it.isUsable() }
         }
         is QuadHandle.Side -> {
             val from = start.corners[handle.index]
             val direction = start.corners[(handle.index + 1) % 4] - from
             val normal = Point(-direction.y, direction.x) * (1 / hypot(direction.x, direction.y))
             val target = shift dot normal
-            fun at(offset: Float) = withSide(start, handle.index, from + normal * offset, direction)?.takeIf { it.isUsable() && it.fits(size) }
+            fun at(offset: Float) = withSide(start, handle.index, from + normal * offset, direction)?.takeIf { it.isUsable() && it in room }
             // Goes as far as the image allows instead of stopping early.
             at(target) ?: run {
                 var good = 0f

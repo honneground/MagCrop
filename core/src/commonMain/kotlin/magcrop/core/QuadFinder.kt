@@ -21,6 +21,8 @@ public class QuadFinder(private val detector: EdgeDetector) {
     /**
      * Returns the smallest area around [point] with a border on all four sides, or null if there is none.
      *
+     * Where the area is cut off by the image border, the missing side is placed outside the image. See [complete].
+     *
      * With [beyond], only areas that contain it and are clearly larger count. Tapping again can then step outwards.
      */
     public fun find(point: Point, beyond: CropQuad? = null): CropQuad? {
@@ -61,14 +63,72 @@ public class QuadFinder(private val detector: EdgeDetector) {
                     val cost = area * (1 + topCost + bottomCost + leftCost + rightCost)
                     if (cost >= bestCost) continue
                     if (!quad.isUsable(shortest) || !quad.contains(point)) continue
-                    if (beyond != null && (area < beyond.area * MIN_GROWTH || !beyond.corners.all { quad.contains(it, SAME) })) continue
-                    best = quad
+                    val complete = complete(quad, listOf(top, right, bottom, left))
+                    if (beyond != null && (complete.area < beyond.area * MIN_GROWTH || !beyond.corners.all { complete.contains(it, SAME) })) continue
+                    best = complete
                     bestCost = cost
                 }
             }
         }
         return best
     }
+
+    /**
+     * Replaces sides that lie on the image border by the ones the area would have if it went on just beyond the image.
+     *
+     * The image border cuts the area at some angle, so straightening with it would leave the content skewed. But the area is
+     * a rectangle seen by a camera. The neighbouring sides show where parallel lines meet, and with the usual focal length
+     * that tells where the lines at right angles to them meet. The new side leads there and leaves nothing visible out.
+     */
+    private fun complete(quad: CropQuad, sides: List<Border>): CropQuad {
+        if (sides.none { it.isImageBorder }) return quad
+        val lines = sides.indices.map { index ->
+            val side = sides[index]
+            if (side.isImageBorder) sideBeyond(quad, sides, index) ?: (side.at to side.unit) else side.at to side.unit
+        }
+        val corners = lines.indices.map { index ->
+            val (before, after) = lines[(index + 3) % 4] to lines[index]
+            intersection(before.first, before.second, after.first, after.second) ?: return quad
+        }
+        return CropQuad(corners).takeIf { it.isUsable() && it.fits(size) } ?: quad
+    }
+
+    /** A point and the direction of the side, or null if the image border is the best guess. */
+    private fun sideBeyond(quad: CropQuad, sides: List<Border>, index: Int): Pair<Point, Point>? {
+        val center = Point(size.width / 2f, size.height / 2f)
+        // A line as a, b, c with ax + by + c = 0, and a point as x, y, w, both measured from the centre. Points at infinity have w = 0.
+        fun line(side: Border) = floatArrayOf(-side.unit.y, side.unit.x, (center - side.at) dot Point(-side.unit.y, side.unit.x))
+        val before = sides[(index + 3) % 4]
+        val after = sides[(index + 1) % 4]
+        val opposite = sides[(index + 2) % 4]
+        val target = if (!before.isImageBorder && !after.isImageBorder) {
+            val vanishing = cross(line(before), line(after))
+            val focal = longest * FOCAL
+            val horizon = floatArrayOf(vanishing[0] / focal / focal, vanishing[1] / focal / focal, vanishing[2])
+            // Without any side in this direction, assume that the camera is not turned that way.
+            cross(if (opposite.isImageBorder) floatArrayOf(vanishing[0], vanishing[1], 0f) else line(opposite), horizon)
+        } else if (!opposite.isImageBorder) {
+            floatArrayOf(opposite.unit.x, opposite.unit.y, 0f)
+        } else {
+            return null
+        }
+        val ends = listOf(quad.corners[index], quad.corners[(index + 1) % 4])
+        val old = ends[1] - ends[0]
+        for ((end, other) in listOf(ends, ends.reversed())) {
+            val from = end - center
+            var direction = Point(target[0] - from.x * target[2], target[1] - from.y * target[2])
+            val length = hypot(direction.x, direction.y)
+            if (length < 1e-6f) return null
+            direction *= (if (direction dot old < 0) -1 else 1) / length
+            if ((direction dot old) < MAX_TURN * hypot(old.x, old.y)) return null
+            // The visible part must stay inside, which is to the right of a clockwise side.
+            if (direction cross (other - end) >= 0) return end to direction
+        }
+        return null
+    }
+
+    private fun cross(a: FloatArray, b: FloatArray) =
+        floatArrayOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
     /** Null if they meet clearly outside the image. */
     private fun Border.meet(other: Border): Point? {
@@ -186,6 +246,12 @@ public class QuadFinder(private val detector: EdgeDetector) {
         const val IMAGE_BORDER_COST = 0.3f
 
         const val MAX_IMAGE_BORDERS = 2
+
+        /** Focal length of a usual phone camera as a share of the longer image side. */
+        const val FOCAL = 0.75f
+
+        /** Smallest cosine between the image border and the side that replaces it, about 30 degrees. */
+        const val MAX_TURN = 0.87f
         const val MAX_SIDES = 24
 
         /** Shortest side as a share of the shorter image side. */

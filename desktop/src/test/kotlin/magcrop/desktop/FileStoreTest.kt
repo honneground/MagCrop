@@ -144,6 +144,18 @@ class FileStoreTest {
     }
 
     @Test
+    fun `beyond the image the border pixels are repeated`() {
+        val path = write(quarters(400, 400), "beyond.png")
+        val quad = CropQuad(listOf(Point(-60f, -40f), Point(460f, -20f), Point(440f, 430f), Point(-50f, 450f)))
+        val result = ImageIO.read(File(store.export(path, quad, null).result))
+        listOf(0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00).forEachIndexed { i, color ->
+            val x = if (i % 2 == 0) 0 else result.width - 1
+            val y = if (i < 2) 0 else result.height - 1
+            assertColor(color, result.getRGB(x, y), "Corner $i")
+        }
+    }
+
+    @Test
     fun `very long images are shown in tiles`() {
         val image = store.load(write(quarters(60, 9000), "long.png"))
         assertEquals(listOf(0, 4096, 8192), image.tiles.map { it.top })

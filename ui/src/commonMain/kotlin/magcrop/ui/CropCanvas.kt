@@ -2,6 +2,7 @@ package magcrop.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -106,15 +108,49 @@ private class Viewport(private val image: ImageSize) {
         private set
     var offset by mutableStateOf(Offset.Zero)
         private set
+    private val whole = Rect(0f, 0f, image.width.toFloat(), image.height.toFloat())
+    private var content = whole
     private var fitScale = 1f
+    private var fitOffset = Offset.Zero
     private var area = Size.Zero
+    private var margin = 0f
 
     fun fit(size: Size, margin: Float) {
         if (size == area || size.width <= 0f || size.height <= 0f) return
         area = size
-        fitScale = max(0.001f, min((size.width - 2 * margin) / image.width, (size.height - 2 * margin) / image.height))
+        this.margin = margin
+        fit()
         scale = fitScale
-        offset = Offset((size.width - image.width * scale) / 2, (size.height - image.height * scale) / 2)
+        offset = fitOffset
+    }
+
+    private fun fit() {
+        fitScale = max(0.001f, min((area.width - 2 * margin) / content.width, (area.height - 2 * margin) / content.height))
+        fitOffset = Offset(area.width / 2, area.height / 2) - content.center * fitScale
+    }
+
+    /** Makes room for a crop that reaches beyond the image, unless the user has moved or zoomed the image. */
+    suspend fun makeRoom(crop: CropShape, spec: AnimationSpec<Float>) {
+        val corners = (crop as? CropQuad)?.corners.orEmpty()
+        val next = corners.fold(whole) { it, corner -> Rect(min(it.left, corner.x), min(it.top, corner.y), max(it.right, corner.x), max(it.bottom, corner.y)) }
+        if (next == content) return
+        content = next
+        if (area == Size.Zero) return
+        val untouched = scale == fitScale && offset == fitOffset
+        fit()
+        if (!untouched) return
+        val fromScale = scale
+        val fromOffset = offset
+        try {
+            animate(0f, 1f, animationSpec = spec) { share, _ ->
+                scale = fromScale + (fitScale - fromScale) * share
+                offset = fromOffset + (fitOffset - fromOffset) * share
+            }
+        } finally {
+            // Also when the crop changes again meanwhile, so the image still counts as untouched.
+            scale = fitScale
+            offset = fitOffset
+        }
     }
 
     fun transform(centroid: Offset, pan: Offset, zoom: Float, maxScale: Float) {
@@ -186,6 +222,11 @@ fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Mo
     val isFree = editor.state.quad != null
     LaunchedEffect(editor, isFree) { if (isFree) withContext(Dispatchers.Default) { editor.image.detector.prepareLines() } }
 
+    val shape = editor.state.shape
+    val move = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    // Not during a drag, or the image would move under the finger.
+    LaunchedEffect(viewport, shape, drag == null) { if (drag == null) viewport.makeRoom(shape, move) }
+
     val scope = rememberCoroutineScope()
     var selecting: Job? by remember(editor) { mutableStateOf(null) }
 
@@ -237,10 +278,11 @@ fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Mo
             .onSizeChanged { viewport.fit(it.toSize(), margin) },
     ) {
         if (viewport.scale == 0f) return@Canvas
-        drawTiles(editor.image.tiles, viewport.offset, viewport.scale)
         val frame = editor.state.quad?.let(viewport::toScreen) ?: shown.map { it.value }.let { (left, top, right, bottom) ->
             listOf(Point(left, top), Point(right, top), Point(right, bottom), Point(left, bottom)).map(viewport::toScreen)
         }
+        editor.state.quad?.let { quad -> clipPath(outline(frame)) { drawBeyond(editor.image, quad, viewport.offset, viewport.scale) } }
+        drawTiles(editor.image.tiles, viewport.offset, viewport.scale)
         drawShade(viewport.imageBounds, frame, colors.shade)
         drag?.let { drawGuides(it.guides, viewport, colors) }
         drawFrame(frame, editor.state.selected?.side, drag?.snapped.orEmpty(), pulse.value, settings.corners || editor.state.quad != null, colors)
@@ -413,6 +455,38 @@ private fun DrawScope.drawTiles(tiles: List<Tile>, offset: Offset, scale: Float)
     }
 }
 
+/** Shows how the result continues where [crop] reaches beyond the image: with the pixels at the image border. Draw the image on top. */
+private fun DrawScope.drawBeyond(image: LoadedImage, crop: CropQuad, offset: Offset, scale: Float) {
+    fun outside(distance: Float) = max(0, ceil(distance).toInt())
+    val left = outside(-crop.corners.minOf { it.x })
+    val top = outside(-crop.corners.minOf { it.y })
+    val right = outside(crop.corners.maxOf { it.x } - image.size.width)
+    val bottom = outside(crop.corners.maxOf { it.y } - image.size.height)
+    if (max(left, right) + max(top, bottom) == 0) return
+    /** Parts of a tile in one direction: itself, and its first or last pixel stretched if it lies at the image border. */
+    class Part(val from: Int, val length: Int, val to: Int, val stretched: Int)
+    // These parts lead a little under the image, or a fine gap could show between them.
+    val overlap = ceil(2 / scale).toInt()
+    fun parts(at: Int, length: Int, whole: Int, before: Int, after: Int) = listOfNotNull(
+        Part(0, length, at, length),
+        Part(0, 1, -before, before + overlap).takeIf { at == 0 && before > 0 },
+        Part(length - 1, 1, whole - overlap, after + overlap).takeIf { at + length == whole && after > 0 },
+    )
+    withTransform({
+        translate(offset.x, offset.y)
+        scale(scale, scale, Offset.Zero)
+    }) {
+        for (tile in image.tiles) {
+            val columns = parts(tile.left, tile.bitmap.width, image.size.width, left, right)
+            val rows = parts(tile.top, tile.bitmap.height, image.size.height, top, bottom)
+            for (x in columns) for (y in rows) if (x != columns[0] || y != rows[0]) drawImage(
+                tile.bitmap, IntOffset(x.from, y.from), IntSize(x.length, y.length), IntOffset(x.to, y.to), IntSize(x.stretched, y.stretched),
+                filterQuality = FilterQuality.None,
+            )
+        }
+    }
+}
+
 private fun outline(corners: List<Offset>) = Path().apply {
     corners.forEachIndexed { i, it -> if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) }
     close()
@@ -490,8 +564,9 @@ private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: Active
     val rounding = CornerRadius(LoupeCorner.toPx())
     clipPath(Path().apply { addRoundRect(RoundRect(box, rounding)) }) {
         drawRect(colors.halo, box.topLeft, box.size)
-        drawTiles(editor.image.tiles, box.center - center * scale, scale)
         val enlarged = frame.map { box.center + (viewport.toImage(it) - center) * scale }
+        editor.state.quad?.let { quad -> clipPath(outline(enlarged)) { drawBeyond(editor.image, quad, box.center - center * scale, scale) } }
+        drawTiles(editor.image.tiles, box.center - center * scale, scale)
         for (side in drag.sides) drawSide(enlarged, side, if (side in drag.snapped) colors.snapped else colors.frame, LineWidth)
     }
     val rim = if (drag.snapped.isEmpty()) colors.frame else colors.snapped

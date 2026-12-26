@@ -4,10 +4,12 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ColorSpace
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -196,8 +198,13 @@ private fun ContentResolver.exportCrop(source: Uri, reference: CropShape, memory
 private fun Bitmap.straightened(crop: CropQuad): Bitmap {
     val (width, height) = crop.outputSize
     val result = Bitmap.createBitmap(width, height, config ?: Bitmap.Config.ARGB_8888, hasAlpha(), colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB))
-    val matrix = Matrix().apply { setValues(crop.toOutput()) }
-    Canvas(result).drawBitmap(this, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+    // Beyond the image, its border pixels are repeated.
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    paint.shader = BitmapShader(this, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+    Canvas(result).apply {
+        concat(Matrix().apply { setValues(crop.toOutput()) })
+        drawPaint(paint)
+    }
     return result
 }
 

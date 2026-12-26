@@ -6,9 +6,13 @@ import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -248,6 +252,48 @@ class CropQuadTest {
         val inner = finder.find(taps[2])
         assertClose(board, inner, "First tap")
         assertClose(frame, finder.find(taps[2], beyond = inner), "Second tap")
+    }
+
+    @Test
+    fun `a side beyond the image keeps the board straight`() {
+        // A camera with the usual focal length looks at the board from the left and below. Its right side is outside the image.
+        fun seen(x: Float, y: Float): Point {
+            val (turn, lift) = 0.35 to 0.12
+            val depth = -x * sin(turn)
+            val up = y * cos(lift) - depth * sin(lift)
+            val far = 1400 + y * sin(lift) + depth * cos(lift)
+            return Point((800 + 1200 * (x * cos(turn) + 350) / far).toFloat(), (600 + 1200 * up / far).toFloat())
+        }
+        val whole = CropQuad(listOf(seen(-700f, -350f), seen(900f, -350f), seen(900f, 350f), seen(-700f, 350f)))
+        assertTrue(whole.corners[1].x > 1600 && whole.corners[2].x > 1600, "$whole")
+        val found = QuadFinder(EdgeDetector(photoOf(whole, 5, 120))).find(Point(700f, 600f))
+        assertNotNull(found)
+        assertTrue(found.fits(ImageSize(1600, 1200)) && found.corners.any { it.x > 1605 }, "$found")
+        // Nothing visible is left out, and the left corners and slanted sides fit.
+        listOf(0, 3).forEach { assertTrue(found.corners[it].distanceTo(whole.corners[it]) < 4, "$found should be on $whole") }
+        assertTrue(found.corners[1].x >= 1599 && found.corners[2].x >= 1599, "$found")
+        // The missing side leads the same way as the real one at that place.
+        val at = (0..1000).map { seen(-700f + 1.6f * it, 0f) to seen(-700f + 1.6f * it, 100f) }
+            .minBy { (a, b) -> abs((b - a) cross (found.corners[1] - a)) / a.distanceTo(b) }
+        val real = at.second - at.first
+        val side = found.corners[2] - found.corners[1]
+        val angle = Math.toDegrees(kotlin.math.asin((abs(real cross side) / (hypot(real.x, real.y) * hypot(side.x, side.y))).toDouble()))
+        assertTrue(angle < 1, "The side is off by $angle degrees")
+    }
+
+    @Test
+    fun `corners beyond the image can be dragged and turned but not everywhere`() {
+        val size = ImageSize(400, 300)
+        val detector = EdgeDetector(PixelImage(400, 300, IntArray(400 * 300) { 0x336699 }))
+        val start = quad(100, 80, 430, 70, 440, 220, 100, 200)
+        assertTrue(start.fits(size))
+        assertFalse(quad(100, 80, 530, 70, 440, 220, 100, 200).fits(size))
+        fun drag(corner: Int, x: Float, y: Float) = QuadSnapper(detector, QuadHandle.Corner(corner), start).drag(Point(x, y), 2f, SnapLevel.OFF).quad
+        assertEquals(Point(450f, 75f), drag(1, 20f, 5f).corners[1])
+        assertEquals(Point(500f, 0f), drag(1, 300f, -300f).corners[1])
+        // The crop does not cross the left border yet.
+        assertEquals(Point(0f, 90f), drag(0, -300f, 10f).corners[0])
+        assertTrue(start.rotated(2f, size).corners.zip(start.corners).all { (a, b) -> a.distanceTo(b) < 10 })
     }
 
     @Test

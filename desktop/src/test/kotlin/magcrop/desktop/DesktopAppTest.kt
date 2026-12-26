@@ -22,6 +22,7 @@ import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import java.awt.Color
 import java.awt.image.BufferedImage
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.math.min
@@ -79,6 +80,9 @@ class DesktopAppTest {
             setContent { MagCrop(controller, store) {} }
             block(controller)
         }
+
+    /** Windows refuses to open a file at the moment it is replaced. */
+    private fun SettingsFile.holds(text: String) = try { read() == text } catch (_: IOException) { false }
 
     private fun DesktopComposeUiTest.edit(controller: CropController, vararg images: String): Editor {
         runOnUiThread { controller.open(images.toList()) }
@@ -179,7 +183,7 @@ class DesktopAppTest {
             onNodeWithText("Save this crop").assertIsNotEnabled()
             runOnUiThread { editor.state.apply(crop) }
             onNodeWithText("Save this crop").performClick()
-            waitUntil(timeoutMillis = 10_000) { settings.read() == "600 1000 0 120 600 910" }
+            waitUntil(timeoutMillis = 10_000) { settings.holds("600 1000 0 120 600 910") }
         }
         test { controller ->
             val editor = edit(controller, path)
@@ -190,7 +194,7 @@ class DesktopAppTest {
             assertEquals(crop, editor.state.crop)
             onNodeWithContentDescription("Saved crops").performClick()
             onNodeWithContentDescription("Remove saved crop").performClick()
-            waitUntil(timeoutMillis = 10_000) { settings.read() == "" }
+            waitUntil(timeoutMillis = 10_000) { settings.holds("") }
         }
     }
 
@@ -291,7 +295,7 @@ class DesktopAppTest {
         drag(editor, Offset(0f, 120f), Offset(100f, 200f))
         assertEquals(100 to 200, editor.state.crop.left to editor.state.crop.top)
         picture("corners")
-        waitUntil(timeoutMillis = 10_000) { preferences.read() == "OFF FINGER true" }
+        waitUntil(timeoutMillis = 10_000) { preferences.holds("OFF FINGER true") }
     }
 
     @Test
