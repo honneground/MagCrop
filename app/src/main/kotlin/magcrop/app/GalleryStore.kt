@@ -15,8 +15,11 @@ import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
 import magcrop.core.CropRect
 import magcrop.core.EdgeDetector
+import magcrop.core.EdgeMemory
+import magcrop.core.FoundCrop
 import magcrop.core.ImageSize
 import magcrop.core.PixelImage
+import magcrop.ui.Exported
 import magcrop.ui.ImageStore
 import magcrop.ui.ImageTooLargeException
 import magcrop.ui.LoadedImage
@@ -40,7 +43,7 @@ class GalleryStore(private val resolver: ContentResolver) : ImageStore {
 
     override fun load(image: String) = checkMemory { resolver.loadImage(image.toUri()) }
 
-    override fun export(image: String, crop: CropRect) = checkMemory { resolver.exportCrop(image.toUri(), crop).toString() }
+    override fun export(image: String, crop: CropRect, memory: EdgeMemory?) = checkMemory { resolver.exportCrop(image.toUri(), crop, memory) }
 
     override fun delete(image: String): Boolean {
         val uri = image.toUri()
@@ -76,10 +79,14 @@ class GalleryStore(private val resolver: ContentResolver) : ImageStore {
 
 private fun ContentResolver.loadImage(uri: Uri): LoadedImage {
     val bitmap = decodeUpright(uri)
-    val size = ImageSize(bitmap.width, bitmap.height)
-    val pixels = IntArray(size.width * size.height)
-    bitmap.getPixels(pixels, 0, size.width, 0, 0, size.width, size.height)
-    return LoadedImage(size, bitmap.toTiles(), EdgeDetector(PixelImage(size.width, size.height, pixels)))
+    val detector = bitmap.toDetector()
+    return LoadedImage(ImageSize(bitmap.width, bitmap.height), bitmap.toTiles(), detector)
+}
+
+private fun Bitmap.toDetector(): EdgeDetector {
+    val pixels = IntArray(width * height)
+    getPixels(pixels, 0, width, 0, 0, width, height)
+    return EdgeDetector(PixelImage(width, height, pixels))
 }
 
 private fun Bitmap.toTiles(): List<Tile> {
@@ -151,10 +158,11 @@ private fun losslessWebp() =
 
 fun ContentResolver.exists(uri: Uri): Boolean = query(uri, null, null, null, null)?.use { it.count > 0 } ?: false
 
-/** Crops the original into a new gallery file and returns its address. Leaves nothing behind on failure. */
-private fun ContentResolver.exportCrop(source: Uri, crop: CropRect): Uri {
+private fun ContentResolver.exportCrop(source: Uri, reference: CropRect, memory: EdgeMemory?): Exported {
     val format = formatFor(readBounds(source).outMimeType)
     val full = decodeUpright(source)
+    val found = memory?.find(full.toDetector()) ?: FoundCrop(reference, emptySet())
+    val crop = found.crop
     val cropped = Bitmap.createBitmap(full, crop.left, crop.top, crop.right - crop.left, crop.bottom - crop.top)
 
     val values = ContentValues().apply {
@@ -171,7 +179,7 @@ private fun ContentResolver.exportCrop(source: Uri, crop: CropRect): Uri {
         if (!written) throw IOException("Cannot encode as ${format.mime}")
         copyDate(source, target)
         update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        return target
+        return Exported(target.toString(), crop, found.unsure)
     } catch (e: Throwable) {
         delete(target, null, null)
         throw e

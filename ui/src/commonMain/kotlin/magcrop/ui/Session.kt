@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import magcrop.core.CropEdge
 import magcrop.core.CropRect
+import magcrop.core.EdgeMemory
 import magcrop.core.ImageSize
 import magcrop.core.get
 import magcrop.core.moved
@@ -15,7 +16,8 @@ import org.jetbrains.compose.resources.StringResource
 
 /** What happened to an image. Null while it has not been processed. */
 sealed interface Outcome {
-    class Saved(val result: String) : Outcome
+    /** [needsReview] is set when snapping again found no clear match, so the reference position was kept. */
+    class Saved(val result: String, val crop: CropRect, val needsReview: Boolean = false) : Outcome
     class Failed(val reason: StringResource) : Outcome
     data object Skipped : Outcome
 }
@@ -29,14 +31,17 @@ class BatchItem(val index: Int, val source: String, val size: ImageSize?) {
 }
 
 /** The crop rectangle for one image size and its undo history. Images of the same size share it. */
-class CropState(private val size: ImageSize) {
+class CropState(private val size: ImageSize, initial: CropRect? = null) {
     private val full = CropRect(0, 0, size.width, size.height)
-    var crop by mutableStateOf(full)
+    var crop by mutableStateOf(initial ?: full)
         private set
     var selected by mutableStateOf<CropEdge?>(null)
     private val history = mutableStateListOf<CropRect>()
     val canUndo get() = history.isNotEmpty()
     val isChanged get() = crop != full
+
+    /** What the reference looks like at the crop edges. Set when leaving the editor. */
+    var memory: EdgeMemory? = null
 
     fun move(edge: CropEdge, position: Int) {
         crop = crop.moved(edge, position, size)
@@ -64,6 +69,9 @@ class Session(val items: List<BatchItem>) {
     private val states = HashMap<ImageSize, CropState>()
     var snapEnabled by mutableStateOf(true)
 
+    /** Whether the edges snap again in every image instead of reusing the exact coordinates. */
+    var snapEach by mutableStateOf(false)
+
     val isBatch get() = items.size > 1
     val openItems get() = items.filter { it.isOpen }
     val savedResults get() = items.mapNotNull { (it.outcome as? Outcome.Saved)?.result }
@@ -82,7 +90,13 @@ class Session(val items: List<BatchItem>) {
     }
 }
 
-/** The image being edited. */
-class Editor(val session: Session, val item: BatchItem, val image: LoadedImage) {
-    val state = session.stateFor(image.size)
+/** The image being edited. When [reviewing] a result, the crop applies to this image only. */
+class Editor(val session: Session, val item: BatchItem, val image: LoadedImage, val reviewing: Outcome.Saved? = null) {
+    val state = if (reviewing != null) CropState(image.size, reviewing.crop) else session.stateFor(image.size)
+    val isBatch get() = session.isBatch && reviewing == null
+
+    /** Call before the image is released, so other images can snap to the same boundaries. */
+    fun remember() {
+        if (isBatch) state.memory = EdgeMemory(image.detector, state.crop)
+    }
 }

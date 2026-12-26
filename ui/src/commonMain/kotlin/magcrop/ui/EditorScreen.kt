@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,7 +66,7 @@ fun EditorScreen(
     modifier: Modifier = Modifier,
 ) {
     val session = editor.session
-    val plan = if (session.isBatch) session.plan(editor.image.size) else emptyList()
+    val plan = if (editor.isBatch) session.plan(editor.image.size) else emptyList()
     val canvas = @Composable { canvasModifier: Modifier ->
         CropCanvas(
             editor,
@@ -78,7 +79,7 @@ fun EditorScreen(
                 canvas(Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp, top = 8.dp, bottom = 16.dp))
                 Column(Modifier.width(SidePaneWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                     EditorBar(editor, onClose)
-                    if (session.isBatch) BatchGrid(editor, plan, onSelect, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                    if (editor.isBatch) BatchGrid(editor, plan, onSelect, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
                     EditorActions(editor, plan, saving, onExport)
                 }
             }
@@ -86,7 +87,7 @@ fun EditorScreen(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 EditorBar(editor, onClose)
                 canvas(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
-                if (session.isBatch) BatchStrip(editor, plan, onSelect)
+                if (editor.isBatch) BatchStrip(editor, plan, onSelect)
                 EditorActions(editor, plan, saving, onExport)
             }
         }
@@ -128,7 +129,8 @@ private fun EditorActions(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>
         PrimaryAction(
             when {
                 saving -> stringResource(Res.string.saving)
-                editor.session.isBatch -> pluralStringResource(Res.plurals.crop_all, count, count)
+                editor.isBatch -> pluralStringResource(Res.plurals.crop_all, count, count)
+                editor.reviewing != null -> stringResource(Res.string.save_review)
                 else -> stringResource(Res.string.crop)
             },
             onExport,
@@ -144,16 +146,20 @@ private fun BatchHint(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>) {
     val skipped = plan.count { it.second == null }
     val unreadable = editor.session.items.count { it.size == null }
     val hints = listOfNotNull(
-        stringResource(Res.string.reference_hint),
+        stringResource(if (editor.session.snapEach) Res.string.snap_each_hint else Res.string.reference_hint),
         if (skipped > 0) stringResource(Res.string.skip_hint, skipped) else null,
         if (unreadable > 0) stringResource(Res.string.unreadable_hint, unreadable) else null,
     )
-    Text(
-        hints.joinToString(" · "),
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (skipped + unreadable > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Text(
+            hints.joinToString(" · "),
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (skipped + unreadable > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val snapEach = editor.session.snapEach
+        FilledTonalToggleButton(snapEach, { editor.session.snapEach = it }) { Text(stringResource(Res.string.snap_each)) }
+    }
 }
 
 /** Index of the first image to show, so the selected one is in view with some before it. */
@@ -203,7 +209,7 @@ private fun BatchGrid(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>, on
 private fun BatchThumbnail(item: BatchItem, current: Boolean, included: Boolean, onSelect: (BatchItem) -> Unit, modifier: Modifier) {
     val shape = if (current) MaterialTheme.shapes.largeIncreased else MaterialTheme.shapes.medium
     Thumbnail(
-        item,
+        item.source,
         stringResource(Res.string.thumbnail, item.index + 1),
         modifier
             .clip(shape)

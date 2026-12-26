@@ -76,12 +76,14 @@ fun ExportingScreen(progress: Screen.Exporting, onCancel: () -> Unit, modifier: 
 @Composable
 fun FinishedScreen(
     session: Session,
+    onReview: (BatchItem) -> Unit,
     onContinue: () -> Unit,
     onRedo: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val saved = session.items.count { it.outcome is Outcome.Saved }
+    val unsure = session.items.filter { (it.outcome as? Outcome.Saved)?.needsReview == true }
     val failed = session.items.filter { it.outcome is Outcome.Failed }
     val skipped = session.items.filter { it.outcome == Outcome.Skipped }
     val unprocessed = session.items.filter { it.outcome == null }
@@ -89,12 +91,13 @@ fun FinishedScreen(
 
     AdaptiveLayout(modifier.padding(horizontal = 16.dp)) { sideBySide ->
         val sections: LazyListScope.() -> Unit = {
+            section(Res.string.result_unsure, unsure, onReview) { stringResource(Res.string.review_hint) }
             section(Res.string.result_failed, failed) { stringResource((it.outcome as Outcome.Failed).reason) }
             section(Res.string.result_skipped, skipped) { stringResource(Res.string.size, it.size!!.width, it.size.height) }
             section(Res.string.result_unprocessed, unprocessed) { stringResource(Res.string.size, it.size!!.width, it.size.height) }
         }
         val list = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
-        if (sideBySide && failed.size + rest > 0) {
+        if (sideBySide && unsure.size + failed.size + rest > 0) {
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = list, content = sections)
                 Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -147,7 +150,13 @@ private fun Summary(saved: Int) {
     }
 }
 
-private fun LazyListScope.section(title: StringResource, items: List<BatchItem>, detail: @Composable (BatchItem) -> String) {
+/** A titled list of images. They can be tapped if there is an [onClick]. */
+private fun LazyListScope.section(
+    title: StringResource,
+    items: List<BatchItem>,
+    onClick: ((BatchItem) -> Unit)? = null,
+    detail: @Composable (BatchItem) -> String,
+) {
     if (items.isEmpty()) return
     item {
         Text(
@@ -159,11 +168,16 @@ private fun LazyListScope.section(title: StringResource, items: List<BatchItem>,
     }
     itemsIndexed(items) { index, item ->
         val name = stringResource(Res.string.thumbnail, item.index + 1)
-        SegmentedListItem(
-            shapes = ListItemDefaults.segmentedShapes(index, items.size),
-            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-            leadingContent = { Thumbnail(item, name, Modifier.size(56.dp).clip(MaterialTheme.shapes.medium)) },
-            supportingContent = { Text(detail(item)) },
-        ) { Text(name) }
+        val shapes = ListItemDefaults.segmentedShapes(index, items.size)
+        val colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+        val image = @Composable {
+            Thumbnail((item.outcome as? Outcome.Saved)?.result ?: item.source, name, Modifier.size(56.dp).clip(MaterialTheme.shapes.medium))
+        }
+        val supporting = @Composable { Text(detail(item)) }
+        if (onClick == null) {
+            SegmentedListItem(shapes, colors = colors, leadingContent = image, supportingContent = supporting) { Text(name) }
+        } else {
+            SegmentedListItem({ onClick(item) }, shapes, colors = colors, leadingContent = image, supportingContent = supporting) { Text(name) }
+        }
     }
 }

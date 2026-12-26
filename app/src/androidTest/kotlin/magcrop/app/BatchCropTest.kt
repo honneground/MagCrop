@@ -139,6 +139,29 @@ class BatchCropTest {
     }
 
     @Test
+    fun edgesSnapAgainInEveryImageAndUnclearOnesCanBeReviewed() {
+        val images = listOf(card(400), card(430), card(null), card(385))
+        open(images)
+        crop(0, 400, 1080, 1400)
+        onMain { awaitEditorNow().session.snapEach = true }
+        val session = export()
+        val saved = session.items.map { assertIs<Outcome.Saved>(it.outcome) }
+        assertEquals(listOf(400, 430, 400, 385), saved.map { it.crop.top })
+        assertEquals(listOf(1400, 1430, 1400, 1385), saved.map { it.crop.bottom })
+        assertEquals(listOf(false, false, true, false), saved.map { it.needsReview })
+        assertTrue(Bitmap.createBitmap(decode(images[1]), 0, 430, 1080, 1000).sameAs(decode(session.results[1])))
+
+        onMain { model.review(session.items[2]) }
+        assertEquals(CropRect(0, 400, 1080, 1400), awaitEditor().state.crop)
+        crop(0, 500, 1080, 1200)
+        val replaced = export().items[2].outcome
+        assertFalse(assertIs<Outcome.Saved>(replaced).needsReview)
+        assertEquals(700, decode(replaced.result.toUri()).height)
+        assertFalse(resolver.exists(saved[2].result.toUri()), "The replaced result should be deleted")
+        assertEquals(4, session.savedResults.size)
+    }
+
+    @Test
     fun manyImagesWithTheSameNameAllGetSaved() {
         open(List(45) { image(100, 200, seed = it, folder = "same$it") })
         crop(0, 50, 100, 150)
@@ -210,6 +233,8 @@ class BatchCropTest {
         return onMain { (model.screen as Screen.Finished).session }
     }
 
+    private fun awaitEditorNow() = (model.screen as Screen.Editing).editor
+
     private fun select(index: Int) {
         val editor = awaitEditor()
         onMain { model.select(editor.session.items[index]) }
@@ -243,6 +268,15 @@ class BatchCropTest {
             canvas.drawRect(seed % 20f, y.toFloat(), width * 0.8f, y + 25f, paint)
         }
         return file(ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray(), folder)
+    }
+
+    /** A white screen with a grey card starting at [top], or none. */
+    private fun card(top: Int?): Uri {
+        val bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.WHITE)
+        if (top != null) canvas.drawRect(0f, top.toFloat(), 1080f, top + 1000f, Paint().apply { color = Color.LTGRAY })
+        return file(ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
     }
 
     private fun file(bytes: ByteArray, folder: String = "images"): Uri {

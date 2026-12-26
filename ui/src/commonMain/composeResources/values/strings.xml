@@ -37,6 +37,8 @@
 
     <string name="thumbnail">Image %1$d</string>
     <string name="reference_hint">The selected image sets the crop</string>
+    <string name="snap_each">Snap each</string>
+    <string name="snap_each_hint">Edges snap again in every image, near this crop</string>
     <string name="skip_hint">%1$d skipped (different size)</string>
     <string name="unreadable_hint">%1$d can't be opened</string>
 
@@ -50,6 +52,9 @@
         <item quantity="other">%1$d images cropped</item>
     </plurals>
     <string name="result_folder">Saved in Pictures/MagCrop</string>
+    <string name="result_unsure">Needs review · %1$d</string>
+    <string name="review_hint">Some edges had no clear match. Tap to adjust.</string>
+    <string name="save_review">Replace result</string>
     <string name="result_failed">Failed · %1$d</string>
     <string name="result_skipped">Skipped, different size · %1$d</string>
     <string name="result_unprocessed">Not processed · %1$d</string>

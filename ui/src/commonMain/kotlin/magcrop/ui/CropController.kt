@@ -13,6 +13,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import magcrop.core.CropRect
+import magcrop.core.EdgeMemory
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 
@@ -61,7 +62,25 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
     fun select(item: BatchItem) {
         val editing = screen as? Screen.Editing ?: return
         if (saving || item == editing.editor.item || !item.isOpen) return
+        editing.editor.remember()
         load { edit(editing.editor.session, item) }
+    }
+
+    /** Opens a result to correct its crop. Exporting then replaces it. */
+    fun review(item: BatchItem) {
+        val current = (screen as? Screen.Finished)?.session ?: return
+        val saved = item.outcome as? Outcome.Saved ?: return
+        load {
+            try {
+                val image = withContext(Dispatchers.IO) { store.load(item.source) }
+                screen = Screen.Editing(Editor(current, item, image, saved))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice = Notice(failed(e, if (e is ImageTooLargeException) Res.string.too_large else Res.string.open_failed).reason)
+                screen = Screen.Finished(current)
+            }
+        }
     }
 
     /** Continues with images that were skipped or not reached before cancelling. */
@@ -87,7 +106,11 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
     fun export() {
         val editor = (screen as? Screen.Editing)?.editor ?: return
         if (saving) return
-        if (editor.session.isBatch) exportBatch(editor) else exportSingle(editor)
+        when {
+            editor.reviewing != null -> replaceResult(editor, editor.reviewing)
+            editor.isBatch -> exportBatch(editor)
+            else -> exportSingle(editor)
+        }
     }
 
     private fun exportSingle(editor: Editor) {
@@ -102,8 +125,27 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
         }
     }
 
+    private fun replaceResult(editor: Editor, old: Outcome.Saved) {
+        saving = true
+        scope.launch {
+            when (val outcome = exportOne(editor.item, editor.state.crop)) {
+                is Outcome.Saved -> {
+                    editor.item.outcome = outcome
+                    val left = delete(listOf(old.result))
+                    if (left.isNotEmpty()) notice = Notice(Res.string.delete_failed, count = left.size)
+                    // The user may have left the editor in the meantime.
+                    if ((screen as? Screen.Editing)?.editor == editor) screen = Screen.Finished(editor.session)
+                }
+                is Outcome.Failed -> notice = Notice(outcome.reason)
+                Outcome.Skipped -> Unit
+            }
+            saving = false
+        }
+    }
+
     private fun exportBatch(editor: Editor) {
         val session = editor.session
+        editor.remember()
         val (chosen, skipped) = session.plan(editor.image.size).partition { it.second != null }
         // Leaving the editor also releases the displayed image, which frees memory for the batch.
         screen = Screen.Exporting(0, chosen.size)
@@ -113,7 +155,7 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
             for ((item, crop) in chosen) {
                 val progress = screen as Screen.Exporting
                 if (progress.cancelling) break
-                item.outcome = exportOne(item, crop!!)
+                item.outcome = exportOne(item, crop!!, if (session.snapEach) session.stateFor(item.size!!).memory else null)
                 screen = (screen as Screen.Exporting).let { it.copy(done = it.done + 1) }
             }
             screen = Screen.Finished(session)
@@ -126,9 +168,9 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
         screen = progress.copy(cancelling = true)
     }
 
-    private suspend fun exportOne(item: BatchItem, crop: CropRect): Outcome = withContext(Dispatchers.IO) {
+    private suspend fun exportOne(item: BatchItem, crop: CropRect, memory: EdgeMemory? = null): Outcome = withContext(Dispatchers.IO) {
         try {
-            Outcome.Saved(store.export(item.source, crop))
+            store.export(item.source, crop, memory).let { Outcome.Saved(it.result, it.crop, it.unsure.isNotEmpty()) }
         } catch (e: UnreadableImageException) {
             failed(e, Res.string.open_failed)
         } catch (e: ImageTooLargeException) {

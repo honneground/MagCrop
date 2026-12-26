@@ -1,14 +1,19 @@
 package magcrop.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
+import magcrop.core.CropEdge
 import magcrop.core.CropRect
 import magcrop.core.EdgeDetector
+import magcrop.core.EdgeMemory
 import magcrop.core.ImageSize
 
 /** Part of an image for display. Textures have a size limit, so long images are drawn in tiles. */
 class Tile(val left: Int, val top: Int, val bitmap: ImageBitmap)
 
 class LoadedImage(val size: ImageSize, val tiles: List<Tile>, val detector: EdgeDetector)
+
+/** The file [result] and the rectangle used for it. [unsure] holds the edges without a clear match in the image. */
+class Exported(val result: String, val crop: CropRect, val unsure: Set<CropEdge> = emptySet())
 
 /** The image cannot be read or is corrupt. */
 class UnreadableImageException(image: String, cause: Throwable? = null) : Exception("Cannot read $image", cause)
@@ -27,8 +32,12 @@ interface ImageStore {
 
     fun load(image: String): LoadedImage
 
-    /** Crops the original into a new file and returns its address. Leaves nothing behind on failure. */
-    fun export(image: String, crop: CropRect): String
+    /**
+     * Crops the original into a new file. Leaves nothing behind on failure.
+     *
+     * With a [memory], the edges are first looked up again in this image.
+     */
+    fun export(image: String, crop: CropRect, memory: EdgeMemory? = null): Exported
 
     /** Returns false if the image still exists afterwards. */
     fun delete(image: String): Boolean

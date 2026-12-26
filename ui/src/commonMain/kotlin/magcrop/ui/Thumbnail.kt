@@ -18,10 +18,10 @@ val LocalImageStore = staticCompositionLocalOf<ImageStore> { error("No image sto
 
 /** Thumbnail of an image. Shows only the background if it cannot be read. */
 @Composable
-fun Thumbnail(item: BatchItem, description: String, modifier: Modifier = Modifier) {
+fun Thumbnail(source: String, description: String, modifier: Modifier = Modifier) {
     val store = LocalImageStore.current
-    val image by produceState<ImageBitmap?>(null, item) {
-        value = withContext(Dispatchers.IO) { store.thumbnail(item.source) }
+    val image by produceState<ImageBitmap?>(null, source) {
+        value = withContext(Dispatchers.IO) { store.thumbnail(source) }
     }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         image?.let { Image(it, description, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
