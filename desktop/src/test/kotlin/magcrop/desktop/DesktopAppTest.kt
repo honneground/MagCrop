@@ -225,6 +225,33 @@ class DesktopAppTest {
     }
 
     @Test
+    fun `a tap selects a leaning sheet in perspective mode`() {
+        val sheet = listOf(Offset(90f, 160f), Offset(500f, 220f), Offset(470f, 860f), Offset(110f, 820f))
+        val image = BufferedImage(600, 1000, BufferedImage.TYPE_INT_RGB)
+        image.createGraphics().apply {
+            color = Color(0x6B4F3A)
+            fillRect(0, 0, 600, 1000)
+            color = Color(0xF4F1EA)
+            fillPolygon(IntArray(4) { sheet[it].x.toInt() }, IntArray(4) { sheet[it].y.toInt() }, 4)
+            dispose()
+        }
+        val path = File(folder, "sheet.png").also { ImageIO.write(image, "png", it) }.path
+        test { controller ->
+            val editor = edit(controller, path)
+            onNodeWithContentDescription("Perspective").performClick()
+            val whole = editor.state.quad
+            tap(editor, Offset(300f, 500f))
+            waitUntil(timeoutMillis = 10_000) { editor.state.quad != whole }
+            editor.state.quad!!.corners.zip(sheet).forEach { (found, expected) ->
+                assertTrue(abs(found.x - expected.x) < 2 && abs(found.y - expected.y) < 2, "$found should be at $expected")
+            }
+            picture("tapped")
+            runOnUiThread { editor.state.undo() }
+            assertEquals(whole, editor.state.quad)
+        }
+    }
+
+    @Test
     fun `the mouse wheel zooms for finer dragging`() = test { controller ->
         val editor = edit(controller, page("a.png"))
         runOnUiThread { controller.settings.snap = SnapLevel.OFF }

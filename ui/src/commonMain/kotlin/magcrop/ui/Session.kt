@@ -17,6 +17,7 @@ import magcrop.core.EdgeSnapper
 import magcrop.core.ImageSize
 import magcrop.core.MagnetRange
 import magcrop.core.Point
+import magcrop.core.QuadFinder
 import magcrop.core.SnapLevel
 import magcrop.core.get
 import magcrop.core.moved
@@ -154,15 +155,22 @@ class Editor(val session: Session, val item: BatchItem, val image: LoadedImage, 
     val state = if (reviewing != null) CropState(image.size, reviewing.crop) else session.stateFor(image.size)
     val isBatch get() = session.isBatch && reviewing == null
     private val areas by lazy { AreaFinder(image.detector) }
-    private var lastArea: CropRect? = null
+    private val quads by lazy { QuadFinder(image.detector) }
+    private var lastArea: CropShape? = null
 
     /**
      * Selects the area around [point]. Doing this again inside it selects the next larger one, and the smallest
      * one again after the largest. Returns false if there is no area.
      */
     suspend fun selectArea(point: Point): Boolean {
-        val current = (state.shape as? CropRect)?.takeIf { it == lastArea && it.contains(point) }
-        val found = withContext(Dispatchers.Default) { current?.let { areas.find(point, beyond = it) } ?: areas.find(point) } ?: return false
+        val shape = state.shape
+        val current = shape.takeIf { it == lastArea && it.contains(point) }
+        val found = withContext(Dispatchers.Default) {
+            when (shape) {
+                is CropRect -> (current as? CropRect)?.let { areas.find(point, beyond = it) } ?: areas.find(point)
+                is CropQuad -> (current as? CropQuad)?.let { quads.find(point, beyond = it) } ?: quads.find(point)
+            }
+        } ?: return false
         lastArea = found
         state.apply(found)
         return true
@@ -191,7 +199,10 @@ class Editor(val session: Session, val item: BatchItem, val image: LoadedImage, 
         CropEdge.BOTTOM -> state.crop.top + 1..image.size.height
     }
 
-    private fun CropRect.contains(point: Point) = point.x >= left && point.x < right && point.y >= top && point.y < bottom
+    private fun CropShape.contains(point: Point) = when (this) {
+        is CropRect -> point.x >= left && point.x < right && point.y >= top && point.y < bottom
+        is CropQuad -> contains(point)
+    }
 
     /** Call before the image is released, so other images can snap to the same boundaries. */
     fun remember() {

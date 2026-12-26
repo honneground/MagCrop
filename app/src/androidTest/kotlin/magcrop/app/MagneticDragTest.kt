@@ -83,9 +83,10 @@ class MagneticDragTest {
         assertEquals(560, drag(editor, CropEdge.TOP, 560), "The edge should stop freely below the icon")
     }
 
-    @Test
-    fun freeCornersSnapToATiltedSheet() {
-        val sheet = listOf(Point(130f, 260f), Point(930f, 330f), Point(860f, 2050f), Point(90f, 1960f))
+    private val sheet = listOf(Point(130f, 260f), Point(930f, 330f), Point(860f, 2050f), Point(90f, 1960f))
+
+    /** Shows a light sheet on a brown table with free corners. */
+    private fun showSheet(): Editor {
         val bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(0xFF6B4F3A.toInt())
@@ -94,13 +95,29 @@ class MagneticDragTest {
             close()
         }
         canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF4F1EA.toInt() })
-        val editor = show(bitmap)
-        instrumentation.runOnMainSync { editor.state.setFree(true) }
+        return show(bitmap).also { editor -> instrumentation.runOnMainSync { editor.state.setFree(true) } }
+    }
+
+    private fun assertOnSheet(editor: Editor) = editor.state.quad!!.corners.zip(sheet).forEach { (found, expected) ->
+        assertTrue(found.distanceTo(expected) < 1.5f, "$found should be at $expected")
+    }
+
+    @Test
+    fun freeCornersSnapToATiltedSheet() {
+        val editor = showSheet()
         val away = listOf(Point(-20f, 15f), Point(18f, -20f), Point(20f, 20f), Point(-15f, -20f))
         sheet.forEachIndexed { i, corner -> touch(editor, editor.state.quad!!.corners[i], corner + away[i]) }
-        editor.state.quad!!.corners.zip(sheet).forEach { (found, expected) ->
-            assertTrue(found.distanceTo(expected) < 1.5f, "$found should be at $expected")
-        }
+        assertOnSheet(editor)
+    }
+
+    @Test
+    fun aTapSelectsATiltedSheet() {
+        val editor = showSheet()
+        val whole = editor.state.quad
+        touch(editor, Point(500f, 1200f), Point(500f, 1200f))
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (editor.state.quad == whole && SystemClock.uptimeMillis() < end) SystemClock.sleep(50)
+        assertOnSheet(editor)
     }
 
     private fun show(bitmap: Bitmap): Editor {
@@ -147,7 +164,7 @@ class MagneticDragTest {
         val scale = min((WIDTH - 2 * margin) / size.width, (HEIGHT - 2 * margin) / size.height)
         val origin = Point(LEFT + (WIDTH - size.width * scale) / 2, TOP + (HEIGHT - size.height * scale) / 2)
         val distance = from.distanceTo(to) * scale
-        val direction = (to - from) * (scale / distance)
+        val direction = if (distance > 0) (to - from) * (scale / distance) else to - from
         val start = origin + from * scale
         val downTime = SystemClock.uptimeMillis()
         fun touch(action: Int, travelled: Float) {
@@ -163,6 +180,7 @@ class MagneticDragTest {
         val slop = 16 * density
         val steps = (distance / STEP).toInt().coerceAtLeast(3)
         touch(MotionEvent.ACTION_DOWN, 0f)
+        if (from == to) return touch(MotionEvent.ACTION_UP, 0f)
         pause()
         touch(MotionEvent.ACTION_MOVE, slop)
         pause()

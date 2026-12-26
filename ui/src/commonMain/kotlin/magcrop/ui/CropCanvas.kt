@@ -217,7 +217,7 @@ fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Mo
                         if (!moved && grab == null) {
                             editor.state.selected = null
                             val point = viewport.toImage(down.position)
-                            if (editor.state.quad == null) selecting = scope.launch { if (editor.selectArea(Point(point.x, point.y))) tick() }
+                            selecting = scope.launch { if (editor.selectArea(Point(point.x, point.y))) tick() }
                         }
                     }
                 }

@@ -9,6 +9,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CropQuadTest {
@@ -199,6 +200,61 @@ class CropQuadTest {
         val side = QuadSnapper(detector, QuadHandle.Side(0), start).drag(Point(0f, -10f), 2f, SnapLevel.STRONG).quad
         assertEquals(listOf(Point(100f, 0f), Point(300f, 0f)), side.corners.take(2))
         assertEquals(Point(400f, 300f), QuadSnapper(detector, QuadHandle.Corner(2), start).drag(Point(9f, 9f), 2f, SnapLevel.STRONG).quad.corners[2])
+    }
+
+    /** The picture of a green board in a dark frame on the wall. The upper part of the board can lie in shadow. */
+    private val frame = quad(200, 60, 1340, 170, 1370, 1100, 200, 1130)
+    private fun greenBoardPhoto(shadow: Boolean = false): PixelImage {
+        val picture = boardPhoto()
+        val dark = quad(200, 60, 1340, 170, 1340, 320, 200, 260)
+        val pixels = IntArray(picture.argb.size) { index ->
+            val point = Point(index % picture.width + 0.5f, index / picture.width + 0.5f)
+            val pixel = picture.argb[index]
+            val light = if (shadow && dark.contains(point)) 0.5f else 1f
+            fun tinted(shift: Int, share: Float) = ((pixel shr shift and 0xFF) * share * light).toInt() shl shift
+            when {
+                board.contains(point) -> tinted(16, 0.3f) or tinted(8, 0.5f) or tinted(0, 0.28f)
+                frame.contains(point) -> tinted(16, 0.5f) or tinted(8, 0.3f) or tinted(0, 0.2f)
+                else -> pixel
+            }
+        }
+        return PixelImage(picture.width, picture.height, pixels)
+    }
+
+    private fun assertClose(expected: CropQuad, found: CropQuad?, message: String) {
+        val distance = found?.corners?.zip(expected.corners)?.maxOf { (a, b) -> a.distanceTo(b) } ?: Float.MAX_VALUE
+        assertTrue(distance < 4, "$message: $found should be $expected")
+    }
+
+    private val taps = listOf(Point(340f, 190f), Point(1180f, 280f), Point(780f, 600f), Point(345f, 990f), Point(1000f, 960f))
+
+    @Test
+    fun `a tap selects a leaning board despite writing on it and something in front of a corner`() {
+        for ((name, picture) in listOf("sheet" to boardPhoto(), "board" to greenBoardPhoto())) {
+            val finder = QuadFinder(EdgeDetector(picture))
+            for (tap in taps) assertClose(board, finder.find(tap), "Tap at $tap on the $name")
+        }
+    }
+
+    @Test
+    fun `a tap ignores the edge of a shadow on the board`() {
+        val finder = QuadFinder(EdgeDetector(greenBoardPhoto(shadow = true)))
+        for (tap in taps) assertClose(board, finder.find(tap), "Tap at $tap")
+    }
+
+    @Test
+    fun `tapping again steps outwards to the frame`() {
+        val finder = QuadFinder(EdgeDetector(greenBoardPhoto()))
+        val inner = finder.find(taps[2])
+        assertClose(board, inner, "First tap")
+        assertClose(frame, finder.find(taps[2], beyond = inner), "Second tap")
+    }
+
+    @Test
+    fun `a tap finds nothing without borders or outside the image`() {
+        val finder = QuadFinder(EdgeDetector(PixelImage(400, 300, IntArray(400 * 300) { 0x336699 })))
+        assertNull(finder.find(Point(200f, 150f)))
+        assertNull(finder.find(Point(-1f, 150f)))
     }
 
     @Test

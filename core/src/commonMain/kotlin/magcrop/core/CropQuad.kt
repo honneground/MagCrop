@@ -49,6 +49,13 @@ public data class CropQuad(val corners: List<Point>) : CropShape {
         sideLength(it) >= minimum && before cross after > MIN_CORNER * hypot(before.x, before.y) * hypot(after.x, after.y)
     }
 
+    /** Whether [point] lies inside or at most [margin] pixels outside. */
+    public fun contains(point: Point, margin: Float = 0f): Boolean =
+        (0..3).all { (corners[(it + 1) % 4] - corners[it]) cross (point - corners[it]) >= -margin * sideLength(it) }
+
+    /** In square pixels. */
+    internal val area: Float get() = abs((corners[2] - corners[0]) cross (corners[3] - corners[1])) / 2
+
     public fun withCorner(index: Int, position: Point): CropQuad = CropQuad(corners.mapIndexed { i, it -> if (i == index) position else it })
 
     /** How far the content leans, in degrees clockwise. Averages the top and bottom. */

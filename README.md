@@ -6,7 +6,7 @@ An image cropper for Android, desktop and the web with magnetic edges, tuned for
 - **Loupe**: shows the middle of the edge you drag, or the part at your finger.
 - **Tap to select**: a tap selects the card, picture or list row around it, and tapping again steps outwards.
 - **Batches**: decide on the first image and all others reuse its crop. "Snap each" looks up the edges again in every image instead, and lists unclear ones for review.
-- **Perspective**: crop tilted or skewed content, such as a photographed page. Corners snap to slanted lines and the result is straightened into a rectangle.
+- **Perspective**: crop tilted or skewed content, such as a photographed page. Tap it to select it, or drag the corners, which snap to slanted lines. The result is straightened into a rectangle.
 - **Saved crops**: keep frequently used crops and apply them to other images of the same size.
 - **Phones, tablets and desktop**: controls move beside the image in wide windows.
 
