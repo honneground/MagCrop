@@ -36,12 +36,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import magcrop.ui.resources.*
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
-/** The whole app. [onPick] opens the image picker of the platform. */
+/** The whole app. [onPick] opens the image picker of the platform, [hint] names another way to add images. */
 @Composable
-fun App(model: CropController, onPick: () -> Unit) {
+fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(model.notice) {
         val notice = model.notice ?: return@LaunchedEffect
@@ -58,7 +59,7 @@ fun App(model: CropController, onPick: () -> Unit) {
         val screen = model.screen
         Entrance(screen::class) {
             when (screen) {
-                Screen.Start -> StartScreen(onPick, inner)
+                Screen.Start -> StartScreen(onPick, hint, inner)
                 Screen.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { ContainedLoadingIndicator(Modifier.size(96.dp)) }
                 is Screen.Editing -> EditorScreen(screen.editor, model.saving, model::back, model::select, model::export, inner)
                 is Screen.Exporting -> ExportingScreen(screen, model::cancelExport, inner)
@@ -88,17 +89,17 @@ private fun Entrance(target: Any, content: @Composable () -> Unit) = key(target)
 }
 
 @Composable
-private fun StartScreen(onPick: () -> Unit, modifier: Modifier = Modifier) {
+private fun StartScreen(onPick: () -> Unit, hint: StringResource, modifier: Modifier = Modifier) {
     AdaptiveLayout(modifier.padding(24.dp)) { sideBySide ->
         if (sideBySide) {
             Row(Modifier.widthIn(max = 960.dp), Arrangement.spacedBy(48.dp), Alignment.CenterVertically) {
                 Box(Modifier.weight(1f), Alignment.Center) { Welcome(if (this@AdaptiveLayout.maxHeight < 480.dp) 112.dp else 184.dp) }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { PickAction(onPick) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { PickAction(onPick, hint) }
             }
         } else {
             Column(Modifier.widthIn(max = MaxActionWidth), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.weight(1f), Alignment.Center) { Welcome(184.dp) }
-                PickAction(onPick)
+                PickAction(onPick, hint)
             }
         }
     }
@@ -122,11 +123,11 @@ private fun Welcome(iconSize: Dp) {
 }
 
 @Composable
-private fun PickAction(onPick: () -> Unit) {
+private fun PickAction(onPick: () -> Unit, hint: StringResource) {
     PrimaryAction(stringResource(Res.string.pick), onPick, icon = Res.drawable.ic_images)
     Spacer(Modifier.height(16.dp))
     Text(
-        stringResource(Res.string.share_hint),
+        stringResource(hint),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,

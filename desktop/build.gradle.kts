@@ -1,0 +1,50 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    kotlin("jvm")
+    kotlin("plugin.compose")
+    id("org.jetbrains.compose")
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
+        optIn.add("androidx.compose.ui.ExperimentalComposeUiApi")
+    }
+}
+
+dependencies {
+    implementation(project(":ui"))
+    implementation("org.jetbrains.compose.ui:ui:1.13.0")
+    implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
+    testImplementation(kotlin("test"))
+    testImplementation("org.jetbrains.compose.ui:ui-test:1.13.0")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    systemProperty("java.awt.headless", "true")
+}
+
+compose.desktop {
+    application {
+        mainClass = "magcrop.desktop.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
+            packageName = "MagCrop"
+            packageVersion = providers.gradleProperty("magcrop.version").get()
+            description = "Magnetic image cropping"
+            // macOS does not accept versions below 1.
+            macOS { packageVersion = "1.0.0" }
+            windows { iconFile = file("icons/icon.ico") }
+            linux { iconFile = file("icons/icon.png") }
+        }
+    }
+}

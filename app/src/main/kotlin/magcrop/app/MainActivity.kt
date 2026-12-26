@@ -22,6 +22,8 @@ import magcrop.ui.CropController
 import magcrop.ui.LocalImageStore
 import magcrop.ui.MagCropTheme
 import magcrop.ui.Screen
+import magcrop.ui.resources.Res
+import magcrop.ui.resources.share_hint
 
 /** Keeps the app's state while the activity is recreated, for example after rotating the screen. */
 class CropViewModel(application: Application) : AndroidViewModel(application) {
@@ -41,7 +43,9 @@ class MainActivity : ComponentActivity() {
             val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia(), ::open)
             BackHandler(enabled = controller.screen != Screen.Start, onBack = controller::back)
             CompositionLocalProvider(LocalImageStore provides model.store) {
-                MagCropTheme { App(controller, onPick = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) }
+                MagCropTheme {
+                    App(controller, { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Res.string.share_hint)
+                }
             }
         }
     }

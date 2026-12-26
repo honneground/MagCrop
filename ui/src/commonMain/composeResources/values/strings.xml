@@ -4,6 +4,8 @@
     <string name="pick">Choose images</string>
     <string name="share_hint">You can also share images to MagCrop from your gallery</string>
 
+    <string name="drop_hint">You can also drop images onto this window</string>
+
     <string name="open_failed">Can't open this image</string>
     <string name="too_large">Image too large, not enough memory</string>
     <string name="write_failed">Couldn't save</string>
