@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.CoroutineScope
@@ -47,3 +49,6 @@ actual fun rememberTick(): () -> Unit {
 }
 
 actual fun Modifier.excludeSystemGestures(): Modifier = systemGestureExclusion()
+
+@Composable
+internal actual fun BusyHero(size: Dp, container: Color, content: Color) = ComposeBusyHero(size, container, content)

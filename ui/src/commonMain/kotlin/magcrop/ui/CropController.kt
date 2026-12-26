@@ -21,7 +21,8 @@ class Notice(val text: StringResource, val result: String? = null, val count: In
 
 sealed interface Screen {
     data object Start : Screen
-    data class Loading(val count: Int) : Screen
+    /** [fromStart] tells whether the start screen stays in view meanwhile. */
+    data class Loading(val count: Int, val fromStart: Boolean) : Screen
     class Editing(val editor: Editor) : Screen
     data class Exporting(val done: Int, val total: Int, val cancelling: Boolean = false) : Screen
     class Finished(val session: Session) : Screen
@@ -46,7 +47,12 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
     fun prepare(count: Int) {
         if (screen is Screen.Exporting) return
         loadJob?.cancel()
-        screen = Screen.Loading(count)
+        showLoading(count)
+    }
+
+    private fun showLoading(count: Int) {
+        val current = screen
+        screen = Screen.Loading(count, current == Screen.Start || current is Screen.Loading && current.fromStart)
     }
 
     fun open(images: List<String>) {
@@ -236,7 +242,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
 
     private fun load(count: Int = 1, block: suspend () -> Unit) {
         loadJob?.cancel()
-        screen = Screen.Loading(count)
+        showLoading(count)
         loadJob = scope.launch { block() }
     }
 

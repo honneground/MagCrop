@@ -204,6 +204,8 @@ class DesktopAppTest {
         waitForIdle()
         runOnUiThread { controller.prepare(1) }
         onNodeWithText("Opening image…").assertIsDisplayed()
+        // The start screen stays in view.
+        onNodeWithText("MagCrop").assertIsDisplayed()
         runOnUiThread { controller.prepare(2) }
         onNodeWithText("Opening images…").assertIsDisplayed()
         runOnUiThread { controller.back() }

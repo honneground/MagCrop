@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ContainedLoadingIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -60,12 +58,13 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
     Scaffold(snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = snackbarSpace)) }) { insets ->
         val inner = Modifier.padding(insets)
         val screen = model.screen
+        val opening = (screen as? Screen.Loading)?.let { if (it.count == 1) openingImage else openingImages }
+        if (screen == Screen.Start || screen is Screen.Loading && screen.fromStart) Entrance(Screen.Start) { StartScreen(onPick, hint, opening, inner) }
         // Shown at once, because there may be no time to draw an entrance before the work starts.
-        if (screen is Screen.Loading) LoadingScreen(if (screen.count == 1) openingImage else openingImages, inner)
+        else if (opening != null) LoadingScreen(opening, inner)
         else Entrance(screen::class) {
             when (screen) {
-                Screen.Start -> StartScreen(onPick, hint, inner)
-                is Screen.Loading -> Unit
+                Screen.Start, is Screen.Loading -> Unit
                 is Screen.Editing -> EditorScreen(screen.editor, model.settings, model.saved, model.saving, model::back, model::select, model::export, inner)
                 is Screen.Exporting -> ExportingScreen(screen, model::cancelExport, inner)
                 is Screen.Finished -> FinishedScreen(screen.session, model::review, model::continueRest, model::deleteAndRedo, model::back, if (model.downloads) model::downloadResults else null, inner)
@@ -95,33 +94,34 @@ private fun Entrance(target: Any, content: @Composable () -> Unit) = key(target)
 @Composable
 private fun LoadingScreen(text: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxSize(), Arrangement.spacedBy(24.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-        ContainedLoadingIndicator(Modifier.size(96.dp))
+        CropHero(184.dp, busy = true)
         Text(text, style = MaterialTheme.typography.titleLargeEmphasized)
     }
 }
 
+/** While images are being opened, [opening] says so and the symbol moves. */
 @Composable
-private fun StartScreen(onPick: () -> Unit, hint: StringResource, modifier: Modifier = Modifier) {
+private fun StartScreen(onPick: () -> Unit, hint: StringResource, opening: String?, modifier: Modifier = Modifier) {
     AdaptiveLayout(modifier.padding(24.dp)) { sideBySide ->
         if (sideBySide) {
             Row(Modifier.widthIn(max = 960.dp), Arrangement.spacedBy(48.dp), Alignment.CenterVertically) {
-                Box(Modifier.weight(1f), Alignment.Center) { Welcome(if (this@AdaptiveLayout.maxHeight < 480.dp) 112.dp else 184.dp) }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { PickAction(onPick, hint) }
+                Box(Modifier.weight(1f), Alignment.Center) { Welcome(if (this@AdaptiveLayout.maxHeight < 480.dp) 112.dp else 184.dp, opening != null) }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) { PickAction(onPick, hint, opening) }
             }
         } else {
             Column(Modifier.widthIn(max = MaxActionWidth), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.weight(1f), Alignment.Center) { Welcome(184.dp) }
-                PickAction(onPick, hint)
+                Box(Modifier.weight(1f), Alignment.Center) { Welcome(184.dp, opening != null) }
+                PickAction(onPick, hint, opening)
             }
         }
     }
 }
 
 @Composable
-private fun Welcome(iconSize: Dp) {
+private fun Welcome(iconSize: Dp, busy: Boolean) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
-        HeroShape(Res.drawable.ic_crop, MaterialShapes.Cookie9Sided, iconSize, colors.primaryContainer, colors.onPrimaryContainer)
+        CropHero(iconSize, busy)
         Spacer(Modifier.height(iconSize / 6))
         Text(stringResource(Res.string.app_name), style = MaterialTheme.typography.displayMediumEmphasized)
         Spacer(Modifier.height(12.dp))
@@ -135,8 +135,8 @@ private fun Welcome(iconSize: Dp) {
 }
 
 @Composable
-private fun PickAction(onPick: () -> Unit, hint: StringResource) {
-    PrimaryAction(stringResource(Res.string.pick), onPick, icon = Res.drawable.ic_images)
+private fun PickAction(onPick: () -> Unit, hint: StringResource, opening: String?) {
+    PrimaryAction(opening ?: stringResource(Res.string.pick), onPick, enabled = opening == null, icon = Res.drawable.ic_images)
     Spacer(Modifier.height(16.dp))
     Text(
         stringResource(hint),

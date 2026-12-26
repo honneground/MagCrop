@@ -40,6 +40,7 @@ kotlin {
             api("org.jetbrains.compose.material3:material3:1.13.0")
             api("org.jetbrains.compose.components:components-resources:1.13.0")
         }
+        wasmJsMain.dependencies { implementation("org.jetbrains.kotlinx:kotlinx-browser:0.5.0") }
     }
 }
 

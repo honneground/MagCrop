@@ -59,7 +59,7 @@ fun HeroShape(icon: DrawableResource, polygon: RoundedPolygon, size: Dp, contain
                 }
                 .background(container, shape),
         )
-        Icon(painterResource(icon), null, Modifier.size(size * 0.4f), tint = content)
+        Icon(painterResource(icon), null, Modifier.size(size * HERO_ICON_SHARE), tint = content)
     }
 }
 
