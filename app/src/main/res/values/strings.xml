@@ -1,44 +1,62 @@
 <resources>
     <string name="app_name">MagCrop</string>
-    <string name="tagline">Drag near a boundary and it aligns itself</string>
+    <string name="tagline">Magnetic cropping for screenshots</string>
     <string name="pick">Choose screenshots</string>
+    <string name="share_hint">You can also share images to MagCrop from your gallery</string>
+
     <string name="open_failed">Can\'t open this image</string>
     <string name="too_large">Image too large, not enough memory</string>
-    <string name="close">Close</string>
-    <string name="undo">Undo</string>
-    <string name="snap">Snap</string>
-    <string name="crop">Crop</string>
-    <string name="crop_all">Crop all %1$d</string>
-    <string name="reference_hint">The selected image sets the crop</string>
-    <string name="skip_hint">%1$d skipped (different size)</string>
-    <string name="unreadable_hint">%1$d can\'t be opened</string>
-    <string name="thumbnail">Image %1$d</string>
-    <string name="progress">Cropping %1$d of %2$d</string>
-    <string name="cancel">Cancel</string>
-    <string name="cancelling">Stopping…</string>
-    <string name="busy">Still cropping. Wait for it to finish.</string>
-    <string name="result_saved">Cropped: %1$d</string>
-    <string name="result_folder">Saved in Pictures/MagCrop</string>
-    <string name="result_failed">Failed: %1$d</string>
-    <string name="result_skipped">Skipped, different size: %1$d</string>
-    <string name="result_unprocessed">Not processed: %1$d</string>
-    <string name="continue_rest">Crop the remaining %1$d</string>
-    <string name="delete_and_redo">Delete results and start over</string>
-    <string name="done">Done</string>
-    <string name="delete_failed">Results that couldn\'t be deleted: %1$d</string>
     <string name="write_failed">Couldn\'t save</string>
-    <string name="saving">Saving…</string>
+    <string name="save_failed">Couldn\'t save. The original is unchanged.</string>
+    <string name="busy">Still cropping. Wait for it to finish.</string>
     <string name="saved">Saved to Pictures/MagCrop</string>
     <string name="delete_result">Delete</string>
     <string name="deleted">Cropped image deleted</string>
-    <string name="save_failed">Couldn\'t save. The original is unchanged.</string>
+    <string name="delete_failed">Results that couldn\'t be deleted: %1$d</string>
+
+    <string name="close">Close</string>
+    <string name="undo">Undo</string>
+    <string name="snap">Snap to edges</string>
+    <string name="crop">Crop</string>
+    <string name="saving">Saving…</string>
+    <plurals name="crop_all">
+        <item quantity="one">Crop %d image</item>
+        <item quantity="other">Crop all %d images</item>
+    </plurals>
+    <string name="editor">Crop canvas. Drag the edges to adjust.</string>
     <string name="size">%1$d × %2$d</string>
-    <string name="select_edge">Tap an edge to fine-tune it</string>
+    <string name="select_edge">Tap an edge</string>
     <string name="edge_left">Left %1$d</string>
     <string name="edge_top">Top %1$d</string>
     <string name="edge_right">Right %1$d</string>
     <string name="edge_bottom">Bottom %1$d</string>
-    <string name="nudge_back">Move 1 pixel left or up</string>
-    <string name="nudge_forward">Move 1 pixel right or down</string>
-    <string name="editor">Crop canvas. Drag the edges to adjust.</string>
+    <string name="nudge_left">Move 1 pixel left</string>
+    <string name="nudge_right">Move 1 pixel right</string>
+    <string name="nudge_up">Move 1 pixel up</string>
+    <string name="nudge_down">Move 1 pixel down</string>
+
+    <string name="thumbnail">Image %1$d</string>
+    <string name="reference_hint">The selected image sets the crop</string>
+    <string name="skip_hint">%1$d skipped (different size)</string>
+    <string name="unreadable_hint">%1$d can\'t be opened</string>
+
+    <string name="exporting">Cropping images</string>
+    <string name="progress">%1$d of %2$d</string>
+    <string name="cancel">Cancel</string>
+    <string name="cancelling">Stopping…</string>
+
+    <plurals name="result_saved">
+        <item quantity="one">%d image cropped</item>
+        <item quantity="other">%d images cropped</item>
+    </plurals>
+    <string name="result_folder">Saved in Pictures/MagCrop</string>
+    <string name="result_failed">Failed · %1$d</string>
+    <string name="result_skipped">Skipped, different size · %1$d</string>
+    <string name="result_unprocessed">Not processed · %1$d</string>
+    <plurals name="continue_rest">
+        <item quantity="one">Crop the remaining image</item>
+        <item quantity="other">Crop the remaining %d images</item>
+    </plurals>
+    <string name="delete_and_redo">Delete results and start over</string>
+    <string name="done">Done</string>
 </resources>

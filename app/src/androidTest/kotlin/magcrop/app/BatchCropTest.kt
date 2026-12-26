@@ -161,7 +161,7 @@ class BatchCropTest {
                 .putParcelableArrayListExtra(Intent.EXTRA_STREAM, images)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
-        val button = context.getString(R.string.crop_all, 3)
+        val button = context.resources.getQuantityString(R.plurals.crop_all, 3, 3)
         await("\"$button\" to appear", onMainThread = false) {
             instrumentation.uiAutomation.rootInActiveWindow?.shows(button) == true
         }

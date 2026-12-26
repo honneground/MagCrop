@@ -1,8 +1,9 @@
 package magcrop.app
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,20 +12,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
@@ -35,14 +41,31 @@ fun ExportingScreen(progress: Screen.Exporting, onCancel: () -> Unit, modifier: 
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
     }
-    Column(modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text(stringResource(R.string.progress, progress.done, progress.total), style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(24.dp))
-        LinearProgressIndicator(progress = { progress.done / progress.total.toFloat() }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(24.dp))
-        OutlinedButton(onClick = onCancel, enabled = !progress.cancelling) {
-            Text(stringResource(if (progress.cancelling) R.string.cancelling else R.string.cancel))
+    val fraction by animateFloatAsState(
+        progress.done / progress.total.toFloat(),
+        WavyProgressIndicatorDefaults.ProgressAnimationSpec,
+    )
+    val stroke = with(LocalDensity.current) { Stroke(12.dp.toPx(), cap = StrokeCap.Round) }
+    Column(modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f), Arrangement.Center, Alignment.CenterHorizontally) {
+            Box(contentAlignment = Alignment.Center) {
+                CircularWavyProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier.size(224.dp),
+                    stroke = stroke,
+                    trackStroke = stroke,
+                    wavelength = 48.dp,
+                )
+                Text(stringResource(R.string.progress, progress.done, progress.total), style = MaterialTheme.typography.headlineMediumEmphasized)
+            }
+            Spacer(Modifier.height(32.dp))
+            Text(
+                stringResource(if (progress.cancelling) R.string.cancelling else R.string.exporting),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
+        SecondaryAction(stringResource(R.string.cancel), onCancel, enabled = !progress.cancelling)
     }
 }
 
@@ -61,44 +84,61 @@ fun FinishedScreen(
     val rest = skipped.size + unprocessed.size
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Column(Modifier.padding(top = 32.dp, bottom = 12.dp)) {
-                    Text(stringResource(R.string.result_saved, saved), style = MaterialTheme.typography.headlineMedium)
-                    if (saved > 0) Text(stringResource(R.string.result_folder), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+            item { Summary(saved) }
             section(R.string.result_failed, failed) { stringResource((it.outcome as Outcome.Failed).reason) }
             section(R.string.result_skipped, skipped) { stringResource(R.string.size, it.size!!.width, it.size.height) }
             section(R.string.result_unprocessed, unprocessed) { stringResource(R.string.size, it.size!!.width, it.size.height) }
         }
         Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), Arrangement.spacedBy(8.dp)) {
             if (rest > 0) {
-                Button(onClick = onContinue, Modifier.fillMaxWidth()) { Text(stringResource(R.string.continue_rest, rest)) }
+                PrimaryAction(pluralStringResource(R.plurals.continue_rest, rest, rest), onContinue, icon = R.drawable.ic_crop)
             }
-            if (saved > 0) {
-                OutlinedButton(onClick = onRedo, Modifier.fillMaxWidth()) { Text(stringResource(R.string.delete_and_redo)) }
-            }
+            if (saved > 0) SecondaryAction(stringResource(R.string.delete_and_redo), onRedo)
             if (rest > 0) {
-                TextButton(onClick = onDone, Modifier.fillMaxWidth()) { Text(stringResource(R.string.done)) }
+                SecondaryAction(stringResource(R.string.done), onDone)
             } else {
-                Button(onClick = onDone, Modifier.fillMaxWidth()) { Text(stringResource(R.string.done)) }
+                PrimaryAction(stringResource(R.string.done), onDone, icon = R.drawable.ic_check)
             }
+        }
+    }
+}
+
+@Composable
+private fun Summary(saved: Int) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (saved > 0) {
+            HeroShape(R.drawable.ic_check, MaterialShapes.Cookie12Sided, 128.dp, colors.primaryContainer, colors.onPrimaryContainer)
+        } else {
+            HeroShape(R.drawable.ic_alert, MaterialShapes.SoftBurst, 128.dp, colors.errorContainer, colors.onErrorContainer)
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(pluralStringResource(R.plurals.result_saved, saved, saved), style = MaterialTheme.typography.headlineLargeEmphasized)
+        if (saved > 0) {
+            Spacer(Modifier.height(4.dp))
+            Text(stringResource(R.string.result_folder), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
         }
     }
 }
 
 private fun LazyListScope.section(title: Int, items: List<BatchItem>, detail: @Composable (BatchItem) -> String) {
     if (items.isEmpty()) return
-    item { Text(stringResource(title, items.size), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium) }
-    items(items) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val name = stringResource(R.string.thumbnail, it.index + 1)
-            Thumbnail(it, name, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)))
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(name)
-                Text(detail(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+    item {
+        Text(
+            stringResource(title, items.size),
+            Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+            style = MaterialTheme.typography.titleSmallEmphasized,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+    itemsIndexed(items) { index, item ->
+        val name = stringResource(R.string.thumbnail, item.index + 1)
+        SegmentedListItem(
+            shapes = ListItemDefaults.segmentedShapes(index, items.size),
+            colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            leadingContent = { Thumbnail(item, name, Modifier.size(56.dp).clip(MaterialTheme.shapes.medium)) },
+            supportingContent = { Text(detail(item)) },
+        ) { Text(name) }
     }
 }

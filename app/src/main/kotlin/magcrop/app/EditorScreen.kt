@@ -1,43 +1,49 @@
 package magcrop.app
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlin.math.max
+import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.CropRect
 import magcrop.core.get
-import kotlin.math.max
 
 @Composable
 fun EditorScreen(
@@ -48,41 +54,58 @@ fun EditorScreen(
     onExport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val session = editor.session
     val crop = editor.state.crop
-    Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
-            Spacer(Modifier.weight(1f))
-            FilterChip(
-                selected = editor.session.snapEnabled,
-                onClick = { editor.session.snapEnabled = !editor.session.snapEnabled },
-                label = { Text(stringResource(R.string.snap)) },
+    Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        TopAppBar(
+            title = {
+                Text(
+                    if (session.isBatch) stringResource(R.string.thumbnail, editor.item.index + 1) else stringResource(R.string.crop),
+                    style = MaterialTheme.typography.titleLargeEmphasized,
+                )
+            },
+            subtitle = { Text(stringResource(R.string.size, crop.right - crop.left, crop.bottom - crop.top)) },
+            navigationIcon = {
+                IconButton(onClose, IconButtonDefaults.shapes()) {
+                    Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close))
+                }
+            },
+            actions = {
+                FilledTonalIconButton(editor.state::undo, IconButtonDefaults.shapes(), enabled = editor.state.canUndo) {
+                    Icon(painterResource(R.drawable.ic_undo), stringResource(R.string.undo))
+                }
+            },
+            titleHorizontalAlignment = Alignment.CenterHorizontally,
+            // The scaffold already keeps clear of the system bars.
+            windowInsets = WindowInsets(0),
+        )
+
+        CropCanvas(
+            editor,
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .clip(MaterialTheme.shapes.extraLarge)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        )
+
+        val plan = if (session.isBatch) session.plan(editor.image.size) else emptyList()
+        if (session.isBatch) BatchStrip(editor, plan, onSelect)
+
+        Column(Modifier.padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+            EdgeToolbar(editor)
+            val count = plan.count { it.second != null }
+            PrimaryAction(
+                when {
+                    saving -> stringResource(R.string.saving)
+                    session.isBatch -> pluralStringResource(R.plurals.crop_all, count, count)
+                    else -> stringResource(R.string.crop)
+                },
+                onExport,
+                enabled = !saving,
+                icon = R.drawable.ic_crop,
             )
-            TextButton(onClick = editor.state::undo, enabled = editor.state.canUndo) { Text(stringResource(R.string.undo)) }
-        }
-
-        CropCanvas(editor, Modifier.weight(1f).fillMaxWidth())
-
-        val plan = if (editor.session.isBatch) editor.session.plan(editor.image.size) else emptyList()
-        if (editor.session.isBatch) BatchStrip(editor, plan, onSelect)
-
-        Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                NudgeBar(editor, Modifier.weight(1f))
-                Text(
-                    stringResource(R.string.size, crop.right - crop.left, crop.bottom - crop.top),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            Button(onClick = onExport, enabled = !saving, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    when {
-                        saving -> stringResource(R.string.saving)
-                        editor.session.isBatch -> stringResource(R.string.crop_all, plan.count { it.second != null })
-                        else -> stringResource(R.string.crop)
-                    },
-                )
-            }
         }
     }
 }
@@ -103,24 +126,25 @@ private fun BatchStrip(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>, o
             hints.joinToString(" · "),
             Modifier.padding(horizontal = 16.dp),
             style = MaterialTheme.typography.bodyMedium,
-            color = if (skipped + unreadable > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (skipped + unreadable > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         LazyRow(
             Modifier.fillMaxWidth().padding(top = 8.dp),
             state = rememberLazyListState(start),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             items(plan, key = { it.first.index }) { (item, crop) ->
                 val current = item == editor.item
-                val shape = RoundedCornerShape(6.dp)
+                val shape = if (current) MaterialTheme.shapes.largeIncreased else MaterialTheme.shapes.medium
                 Thumbnail(
                     item,
                     stringResource(R.string.thumbnail, item.index + 1),
                     Modifier
-                        .size(56.dp)
+                        .size(if (current) 64.dp else 56.dp)
                         .clip(shape)
-                        .then(if (current) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+                        .then(if (current) Modifier.border(4.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
                         .alpha(if (crop == null) 0.35f else 1f)
                         .selectable(selected = current, role = Role.RadioButton) { onSelect(item) },
                 )
@@ -129,30 +153,37 @@ private fun BatchStrip(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>, o
     }
 }
 
+/** Turns snapping on or off and moves the selected edge pixel by pixel. */
 @Composable
-private fun NudgeBar(editor: Editor, modifier: Modifier = Modifier) {
+private fun EdgeToolbar(editor: Editor) {
     val edge = editor.state.selected
-    if (edge == null) {
-        Text(
-            stringResource(R.string.select_edge),
-            modifier,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
-    }
-    val label = when (edge) {
-        CropEdge.LEFT -> R.string.edge_left
-        CropEdge.TOP -> R.string.edge_top
-        CropEdge.RIGHT -> R.string.edge_right
-        CropEdge.BOTTOM -> R.string.edge_bottom
-    }
-    val back = stringResource(R.string.nudge_back)
-    val forward = stringResource(R.string.nudge_forward)
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { editor.state.nudge(-1) }, Modifier.semantics { contentDescription = back }) { Text("−1") }
-        Text(stringResource(label, editor.state.crop[edge]), Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(onClick = { editor.state.nudge(1) }, Modifier.semantics { contentDescription = forward }) { Text("+1") }
+    val session = editor.session
+    HorizontalFloatingToolbar(expanded = true) {
+        FilledTonalIconToggleButton(session.snapEnabled, { session.snapEnabled = it }, IconButtonDefaults.toggleableShapes()) {
+            Icon(painterResource(R.drawable.ic_magnet), stringResource(R.string.snap))
+        }
         Spacer(Modifier.width(8.dp))
+        val sideways = edge == null || edge.axis == Axis.VERTICAL
+        NudgeButton(editor, -1, if (sideways) R.string.nudge_left else R.string.nudge_up, if (sideways) 0f else 90f)
+        Text(
+            when (edge) {
+                null -> stringResource(R.string.select_edge)
+                CropEdge.LEFT -> stringResource(R.string.edge_left, editor.state.crop[edge])
+                CropEdge.TOP -> stringResource(R.string.edge_top, editor.state.crop[edge])
+                CropEdge.RIGHT -> stringResource(R.string.edge_right, editor.state.crop[edge])
+                CropEdge.BOTTOM -> stringResource(R.string.edge_bottom, editor.state.crop[edge])
+            },
+            Modifier.align(Alignment.CenterVertically).widthIn(min = 112.dp),
+            style = MaterialTheme.typography.labelLargeEmphasized,
+            textAlign = TextAlign.Center,
+        )
+        NudgeButton(editor, 1, if (sideways) R.string.nudge_right else R.string.nudge_down, if (sideways) 180f else 270f)
+    }
+}
+
+@Composable
+private fun NudgeButton(editor: Editor, delta: Int, description: Int, rotation: Float) {
+    IconButton({ editor.state.nudge(delta) }, IconButtonDefaults.shapes(), enabled = editor.state.selected != null) {
+        Icon(painterResource(R.drawable.ic_chevron), stringResource(description), Modifier.rotate(rotation))
     }
 }

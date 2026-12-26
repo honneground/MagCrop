@@ -3,6 +3,7 @@ package magcrop.app
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -10,6 +11,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -18,13 +20,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -42,6 +51,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import kotlin.math.max
+import kotlin.math.min
 import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.CropRect
@@ -49,15 +60,11 @@ import magcrop.core.EdgeSnapper
 import magcrop.core.ImageSize
 import magcrop.core.get
 import magcrop.core.spanAlong
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
-private val Accent = Color(0xFFFF6B5E)
-private val Shade = Color(0xB3000000)
 private val TouchRadius = 28.dp
 private val Margin = 32.dp
-private val LoupeSize = 136.dp
+private val LoupeSize = 144.dp
+private val LoupeCorner = 32.dp
 
 /** Size of one image pixel inside the loupe. */
 private val LoupePixel = 6.dp
@@ -93,12 +100,16 @@ private class Viewport(private val image: ImageSize) {
         )
     }
 
+    val imageBounds get() = Rect(offset, Size(image.width * scale, image.height * scale))
     fun toImage(point: Offset) = (point - offset) / scale
     fun toScreen(crop: CropRect) = Rect(
         crop.left * scale + offset.x, crop.top * scale + offset.y,
         crop.right * scale + offset.x, crop.bottom * scale + offset.y,
     )
 }
+
+/** [halo] surrounds the frame so it stays visible on any image. */
+private class CanvasColors(val frame: Color, val snapped: Color, val halo: Color, val shade: Color)
 
 /** A drag in progress. [touch] is the finger on screen, [snapped] the edges currently held. */
 private class ActiveDrag(val edges: List<CropEdge>, val touch: Offset, val snapped: Set<CropEdge>)
@@ -109,6 +120,10 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
     val viewport = remember(editor) { Viewport(editor.image.size) }
     var drag by remember(editor) { mutableStateOf<ActiveDrag?>(null) }
     val description = stringResource(R.string.editor)
+    val scheme = MaterialTheme.colorScheme
+    val colors = CanvasColors(scheme.primary, scheme.tertiary, scheme.surface, scheme.scrim.copy(alpha = 0.6f))
+    // Snapped edges spring to a thicker line.
+    val pull by animateFloatAsState(if (drag?.snapped.isNullOrEmpty()) 0f else 1f, MaterialTheme.motionScheme.fastSpatialSpec())
 
     Canvas(
         modifier
@@ -135,11 +150,11 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
         if (viewport.scale == 0f) return@Canvas
         drawTiles(editor.image.tiles, viewport.offset, viewport.scale)
         val frame = viewport.toScreen(editor.state.crop)
-        drawShade(frame)
-        drawFrame(frame, editor.state.selected)
+        drawShade(viewport.imageBounds, frame, colors.shade)
+        drawFrame(frame, editor.state.selected, colors)
         drag?.let {
-            drawSnapLines(frame, it.snapped)
-            drawLoupe(editor, viewport, it)
+            for (edge in it.snapped) drawEdge(frame, edge, colors.snapped, 2.dp + 4.dp * pull)
+            drawLoupe(editor, viewport, it, colors)
         }
     }
 }
@@ -251,30 +266,38 @@ private fun DrawScope.drawTiles(tiles: List<Tile>, offset: Offset, scale: Float)
     }
 }
 
-private fun DrawScope.drawShade(frame: Rect) {
-    val top = frame.top.coerceIn(0f, size.height)
-    val bottom = frame.bottom.coerceIn(0f, size.height)
-    drawRect(Shade, Offset.Zero, Size(size.width, top))
-    drawRect(Shade, Offset(0f, bottom), Size(size.width, size.height - bottom))
-    drawRect(Shade, Offset(0f, top), Size(frame.left.coerceIn(0f, size.width), bottom - top))
-    val right = frame.right.coerceIn(0f, size.width)
-    drawRect(Shade, Offset(right, top), Size(size.width - right, bottom - top))
-}
+private fun DrawScope.drawShade(image: Rect, frame: Rect, color: Color) =
+    clipRect(frame.left, frame.top, frame.right, frame.bottom, ClipOp.Difference) { drawRect(color, image.topLeft, image.size) }
 
-private fun DrawScope.drawFrame(frame: Rect, selected: CropEdge?) {
-    drawRect(Color.White, frame.topLeft, frame.size, style = Stroke(1.dp.toPx()))
-    val length = min(20.dp.toPx(), min(frame.width, frame.height) / 3)
-    val thick = 3.dp.toPx()
-    for (x in listOf(frame.left to 1f, frame.right to -1f)) for (y in listOf(frame.top to 1f, frame.bottom to -1f)) {
-        val corner = Offset(x.first, y.first)
-        drawLine(Color.White, corner - Offset(x.second * thick / 2, 0f), corner + Offset(x.second * length, 0f), thick)
-        drawLine(Color.White, corner - Offset(0f, y.second * thick / 2), corner + Offset(0f, y.second * length), thick)
+private fun DrawScope.drawFrame(frame: Rect, selected: CropEdge?, colors: CanvasColors) {
+    for ((color, extra) in listOf(colors.halo to 2.dp, colors.frame to 0.dp)) {
+        drawRect(color, frame.topLeft, frame.size, style = Stroke((2.dp + extra).toPx()))
+        if (selected != null) drawEdge(frame, selected, color, 4.dp + extra)
+        drawHandles(frame, color, (6.dp + extra).toPx())
     }
-    if (selected != null) drawEdge(frame, selected, Color.White, 3.dp)
 }
 
-private fun DrawScope.drawSnapLines(frame: Rect, snapped: Set<CropEdge>) {
-    for (edge in snapped) drawEdge(frame, edge, Accent, 3.dp)
+/** Rounded corner brackets, plus a pill in the middle of each edge that is long enough. */
+private fun DrawScope.drawHandles(frame: Rect, color: Color, thickness: Float) {
+    val length = min(20.dp.toPx(), min(frame.width, frame.height) / 3)
+    for ((x, inward) in listOf(frame.left to length, frame.right to -length)) {
+        for ((y, down) in listOf(frame.top to length, frame.bottom to -length)) {
+            val bracket = Path().apply {
+                moveTo(x + inward, y)
+                lineTo(x, y)
+                lineTo(x, y + down)
+            }
+            drawPath(bracket, color, style = Stroke(thickness, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+    val half = 12.dp.toPx()
+    val room = 96.dp.toPx()
+    if (frame.width > room) for (y in listOf(frame.top, frame.bottom)) {
+        drawLine(color, Offset(frame.center.x - half, y), Offset(frame.center.x + half, y), thickness, StrokeCap.Round)
+    }
+    if (frame.height > room) for (x in listOf(frame.left, frame.right)) {
+        drawLine(color, Offset(x, frame.center.y - half), Offset(x, frame.center.y + half), thickness, StrokeCap.Round)
+    }
 }
 
 private fun DrawScope.drawEdge(frame: Rect, edge: CropEdge, color: Color, width: Dp) = when (edge) {
@@ -285,7 +308,7 @@ private fun DrawScope.drawEdge(frame: Rect, edge: CropEdge, color: Color, width:
 }
 
 /** The loupe shows the pixels at the edge, in the top corner opposite the finger so it stays visible. */
-private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: ActiveDrag) {
+private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: ActiveDrag, colors: CanvasColors) {
     val side = LoupeSize.toPx()
     val gap = 12.dp.toPx()
     val left = if (drag.touch.x < size.width / 2) size.width - side - gap else gap
@@ -299,11 +322,12 @@ private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: Active
         y ?: finger.y.coerceIn(0f, editor.image.size.height.toFloat()),
     )
     val scale = max(LoupePixel.toPx(), viewport.scale)
-    clipRect(box.left, box.top, box.right, box.bottom) {
-        drawRect(Color.Black, box.topLeft, box.size)
+    val corner = CornerRadius(LoupeCorner.toPx())
+    clipPath(Path().apply { addRoundRect(RoundRect(box, corner)) }) {
+        drawRect(colors.halo, box.topLeft, box.size)
         drawTiles(editor.image.tiles, box.center - center * scale, scale)
         for (edge in drag.edges) {
-            val color = if (edge in drag.snapped) Accent else Color.White
+            val color = if (edge in drag.snapped) colors.snapped else colors.frame
             if (edge.axis == Axis.VERTICAL) {
                 drawLine(color, Offset(box.center.x, box.top), Offset(box.center.x, box.bottom), 2.dp.toPx())
             } else {
@@ -311,5 +335,6 @@ private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: Active
             }
         }
     }
-    drawRect(Color.White, box.topLeft, box.size, style = Stroke(2.dp.toPx()))
+    val outline = if (drag.snapped.isEmpty()) colors.frame else colors.snapped
+    drawRoundRect(outline, box.topLeft, box.size, corner, Stroke(4.dp.toPx()))
 }

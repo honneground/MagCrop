@@ -7,7 +7,7 @@ An Android screenshot cropper with magnetic edges. Drag close to a boundary in t
 - Stage 3 (batch cropping): done, also tested only on an emulator.
 - Stage 4 (optional per-image snapping): not started.
 
-The full plan is in the [requirements](docs/requirements.md).
+The UI follows Material 3 Expressive, with colours from the wallpaper on Android 12 and later. The full plan is in the [requirements](docs/requirements.md).
 
 ## Known limitations
 
