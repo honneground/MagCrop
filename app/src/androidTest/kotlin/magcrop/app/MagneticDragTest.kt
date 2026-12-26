@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.net.Uri
 import android.os.SystemClock
 import android.view.InputDevice
@@ -19,13 +20,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
-import kotlin.math.abs
 import kotlin.math.min
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.ImageSize
+import magcrop.core.Point
 import magcrop.core.get
 import magcrop.ui.BatchItem
 import magcrop.ui.CropCanvas
@@ -74,6 +76,26 @@ class MagneticDragTest {
         assertEquals(560, drag(editor, CropEdge.TOP, 560), "The edge should stop freely below the icon")
     }
 
+    @Test
+    fun freeCornersSnapToATiltedSheet() {
+        val sheet = listOf(Point(130f, 260f), Point(930f, 330f), Point(860f, 2050f), Point(90f, 1960f))
+        val bitmap = Bitmap.createBitmap(1080, 2400, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(0xFF6B4F3A.toInt())
+        val path = Path().apply {
+            sheet.forEachIndexed { i, it -> if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) }
+            close()
+        }
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF4F1EA.toInt() })
+        val editor = show(bitmap)
+        instrumentation.runOnMainSync { editor.state.setFree(true) }
+        val away = listOf(Point(-20f, 15f), Point(18f, -20f), Point(20f, 20f), Point(-15f, -20f))
+        sheet.forEachIndexed { i, corner -> touch(editor, editor.state.quad!!.corners[i], corner + away[i]) }
+        editor.state.quad!!.corners.zip(sheet).forEach { (found, expected) ->
+            assertTrue(found.distanceTo(expected) < 1.5f, "$found should be at $expected")
+        }
+    }
+
     private fun show(bitmap: Bitmap): Editor {
         val file = File(context.cacheDir, "drag.png")
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -96,19 +118,34 @@ class MagneticDragTest {
     /** Drags [edge] from the image border to the image coordinate [release], then restores the full frame. */
     private fun drag(editor: Editor, edge: CropEdge, release: Int): Int {
         val size = editor.image.size
+        val from = editor.state.crop[edge].toFloat()
+        val to = release.toFloat()
+        if (edge.axis == Axis.VERTICAL) {
+            touch(editor, Point(from, size.height / 2f), Point(to, size.height / 2f))
+        } else {
+            touch(editor, Point(size.width / 2f, from), Point(size.width / 2f, to))
+        }
+        var result = 0
+        instrumentation.runOnMainSync {
+            result = editor.state.crop[edge]
+            editor.state.undo()
+        }
+        return result
+    }
+
+    /** Moves a finger from one image position to another with the whole image on screen. */
+    private fun touch(editor: Editor, from: Point, to: Point) {
+        val size = editor.image.size
         val margin = 32 * density
         val scale = min((WIDTH - 2 * margin) / size.width, (HEIGHT - 2 * margin) / size.height)
-        val vertical = edge.axis == Axis.VERTICAL
-        val from = editor.state.crop[edge]
-        val direction = if (release >= from) 1 else -1
-        val origin = if (vertical) LEFT + (WIDTH - size.width * scale) / 2 else TOP + (HEIGHT - size.height * scale) / 2
-        val across = if (vertical) TOP + HEIGHT / 2f else LEFT + WIDTH / 2f
+        val origin = Point(LEFT + (WIDTH - size.width * scale) / 2, TOP + (HEIGHT - size.height * scale) / 2)
+        val distance = from.distanceTo(to) * scale
+        val direction = (to - from) * (scale / distance)
+        val start = origin + from * scale
         val downTime = SystemClock.uptimeMillis()
         fun touch(action: Int, travelled: Float) {
-            val along = origin + from * scale + direction * travelled
-            val event = MotionEvent.obtain(
-                downTime, SystemClock.uptimeMillis(), action, if (vertical) along else across, if (vertical) across else along, 0,
-            )
+            val at = start + direction * travelled
+            val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, at.x, at.y, 0)
             event.source = InputDevice.SOURCE_TOUCHSCREEN
             check(instrumentation.uiAutomation.injectInputEvent(event, true))
             event.recycle()
@@ -117,7 +154,6 @@ class MagneticDragTest {
         fun pause() = SystemClock.sleep(40)
         // The first movement only starts the drag and must clearly pass the system threshold. It does not count towards the distance.
         val slop = 16 * density
-        val distance = abs(release - from) * scale
         val steps = (distance / STEP).toInt().coerceAtLeast(3)
         touch(MotionEvent.ACTION_DOWN, 0f)
         pause()
@@ -130,12 +166,6 @@ class MagneticDragTest {
         pause()
         touch(MotionEvent.ACTION_UP, slop + distance)
         instrumentation.waitForIdleSync()
-        var result = 0
-        instrumentation.runOnMainSync {
-            result = editor.state.crop[edge]
-            editor.state.undo()
-        }
-        return result
     }
 
     private companion object {

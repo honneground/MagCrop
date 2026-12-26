@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
 import android.os.SystemClock
@@ -23,7 +24,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.MainScope
 import magcrop.core.CropEdge
+import magcrop.core.CropQuad
 import magcrop.core.CropRect
+import magcrop.core.ImageSize
+import magcrop.core.Point
 import magcrop.ui.CropController
 import magcrop.ui.Editor
 import magcrop.ui.Outcome
@@ -146,8 +150,8 @@ class BatchCropTest {
         onMain { awaitEditorNow().session.snapEach = true }
         val session = export()
         val saved = session.items.map { assertIs<Outcome.Saved>(it.outcome) }
-        assertEquals(listOf(400, 430, 400, 385), saved.map { it.crop.top })
-        assertEquals(listOf(1400, 1430, 1400, 1385), saved.map { it.crop.bottom })
+        assertEquals(listOf(400, 430, 400, 385), saved.map { assertIs<CropRect>(it.crop).top })
+        assertEquals(listOf(1400, 1430, 1400, 1385), saved.map { assertIs<CropRect>(it.crop).bottom })
         assertEquals(listOf(false, false, true, false), saved.map { it.needsReview })
         assertTrue(Bitmap.createBitmap(decode(images[1]), 0, 430, 1080, 1000).sameAs(decode(session.results[1])))
 
@@ -159,6 +163,50 @@ class BatchCropTest {
         assertEquals(700, decode(replaced.result.toUri()).height)
         assertFalse(resolver.exists(saved[2].result.toUri()), "The replaced result should be deleted")
         assertEquals(4, session.savedResults.size)
+    }
+
+    @Test
+    fun freeCornersAreStraightenedInEveryImage() {
+        // Four coloured quarters on a sheet that leans by about 6 degrees.
+        val sheet = CropQuad(listOf(Point(200f, 150f), Point(900f, 220f), Point(840f, 820f), Point(140f, 750f)))
+        val images = List(2) { image ->
+            val bitmap = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888)
+            val flat = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
+                setPixels(intArrayOf(Color.RED, Color.GREEN, Color.BLUE, if (image == 0) Color.YELLOW else Color.CYAN), 0, 2, 0, 0, 2, 2)
+            }
+            val matrix = Matrix().apply {
+                setPolyToPoly(floatArrayOf(0f, 0f, 2f, 0f, 2f, 2f, 0f, 2f), 0, sheet.corners.flatMap { listOf(it.x, it.y) }.toFloatArray(), 0, 4)
+            }
+            Canvas(bitmap).drawBitmap(flat, matrix, null)
+            file(ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray())
+        }
+        open(images)
+        val state = awaitEditor().state
+        onMain {
+            state.setFree(true)
+            state.reshape(sheet)
+        }
+        val session = export()
+        session.results.map(::decode).forEachIndexed { i, result ->
+            assertEquals(sheet.outputSize, ImageSize(result.width, result.height))
+            val near = 5
+            val right = result.width - near
+            val bottom = result.height - near
+            assertEquals(
+                listOf(Color.RED, Color.GREEN, Color.BLUE, if (i == 0) Color.YELLOW else Color.CYAN),
+                listOf(near to near, right to near, near to bottom, right to bottom).map { (x, y) -> result.getPixel(x, y) },
+            )
+        }
+    }
+
+    @Test
+    fun anUprightFreeCropMatchesTheOriginalPixels() {
+        val source = image(300, 600, seed = 4)
+        open(listOf(source, image(300, 600)))
+        crop(30, 100, 270, 500)
+        val state = awaitEditor().state
+        onMain { state.setFree(true) }
+        assertTrue(Bitmap.createBitmap(decode(source), 30, 100, 240, 400).sameAs(decode(export().results.first())))
     }
 
     @Test

@@ -5,19 +5,22 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import magcrop.core.CropEdge
+import magcrop.core.CropQuad
 import magcrop.core.CropRect
+import magcrop.core.CropShape
 import magcrop.core.EdgeMemory
 import magcrop.core.ImageSize
 import magcrop.core.get
 import magcrop.core.moved
 import magcrop.core.planBatch
+import magcrop.core.toQuad
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 
 /** What happened to an image. Null while it has not been processed. */
 sealed interface Outcome {
     /** [needsReview] is set when snapping again found no clear match, so the reference position was kept. */
-    class Saved(val result: String, val crop: CropRect, val needsReview: Boolean = false) : Outcome
+    class Saved(val result: String, val crop: CropShape, val needsReview: Boolean = false) : Outcome
     class Failed(val reason: StringResource) : Outcome
     data object Skipped : Outcome
 }
@@ -30,37 +33,75 @@ class BatchItem(val index: Int, val source: String, val size: ImageSize?) {
     val isOpen get() = outcome == null || outcome == Outcome.Skipped
 }
 
-/** The crop rectangle for one image size and its undo history. Images of the same size share it. */
-class CropState(private val size: ImageSize, initial: CropRect? = null) {
+/** The crop for one image size and its undo history. Images of the same size share it. */
+class CropState(private val size: ImageSize, initial: CropShape? = null) {
     private val full = CropRect(0, 0, size.width, size.height)
-    var crop by mutableStateOf(initial ?: full)
+    var shape by mutableStateOf(initial ?: full)
         private set
+
+    /** The upright crop, or the latest one if the corners are free. */
+    val crop: CropRect get() = shape as? CropRect ?: upright
+    private var upright = initial as? CropRect ?: full
+
+    /** The crop with free corners, or null if it is upright. */
+    val quad get() = shape as? CropQuad
+
     var selected by mutableStateOf<CropEdge?>(null)
-    private val history = mutableStateListOf<CropRect>()
+    private val history = mutableStateListOf<CropShape>()
     val canUndo get() = history.isNotEmpty()
-    val isChanged get() = crop != full
+    val isChanged get() = shape != full && shape != full.toQuad()
 
     /** What the reference looks like at the crop edges. Set when leaving the editor. */
     var memory: EdgeMemory? = null
 
     fun move(edge: CropEdge, position: Int) {
-        crop = crop.moved(edge, position, size)
+        shape = crop.moved(edge, position, size)
     }
 
-    /** Call when a drag ends. [before] is the rectangle from before the drag. */
-    fun commit(before: CropRect) {
-        if (before != crop) history += before
+    fun reshape(quad: CropQuad) {
+        shape = quad
+    }
+
+    /** Frees the corners, or returns to the upright crop from before. */
+    fun setFree(free: Boolean) {
+        val before = shape
+        if (before is CropRect) upright = before
+        shape = if (free) crop.toQuad() else upright
+        selected = null
+        commit(before)
+    }
+
+    fun rotate(degrees: Float) {
+        val before = quad ?: return
+        shape = before.rotated(degrees, size)
+        commit(before)
+    }
+
+    /** Turns [from] so that it leans by [tilt] degrees. */
+    fun tilt(from: CropQuad, tilt: Float) {
+        shape = from.rotated(tilt - from.tilt, size)
+    }
+
+    /** Takes back a drag that turned out to be something else. */
+    fun restore(before: CropShape) {
+        shape = before
+    }
+
+    /** Call when a drag ends. [before] is the crop from before the drag. */
+    fun commit(before: CropShape) {
+        if (before != shape) history += before
     }
 
     fun nudge(delta: Int) {
         val edge = selected ?: return
-        val before = crop
+        val before = shape
         move(edge, crop[edge] + delta)
         commit(before)
     }
 
     fun undo() {
-        crop = history.removeLastOrNull() ?: return
+        shape = history.removeLastOrNull() ?: return
+        if (shape is CropQuad) selected = null
     }
 }
 
@@ -79,12 +120,12 @@ class Session(val items: List<BatchItem>) {
     fun stateFor(size: ImageSize) = states.getOrPut(size) { CropState(size) }
 
     /**
-     * The rectangle used for each open image, or null if it will be skipped.
+     * The crop used for each open image, or null if it will be skipped.
      *
-     * Images with the same size as [reference] reuse its coordinates. Other sizes need a rectangle of their own.
+     * Images with the same size as [reference] reuse its coordinates. Other sizes need a crop of their own.
      */
-    fun plan(reference: ImageSize): List<Pair<BatchItem, CropRect?>> {
-        val crops = states.filter { (size, state) -> size == reference || state.isChanged }.mapValues { it.value.crop }
+    fun plan(reference: ImageSize): List<Pair<BatchItem, CropShape?>> {
+        val crops = states.filter { (size, state) -> size == reference || state.isChanged }.mapValues { it.value.shape }
         val open = openItems
         return open.zip(planBatch(open.map { it.size!! }, crops))
     }
@@ -97,6 +138,6 @@ class Editor(val session: Session, val item: BatchItem, val image: LoadedImage, 
 
     /** Call before the image is released, so other images can snap to the same boundaries. */
     fun remember() {
-        if (isBatch) state.memory = EdgeMemory(image.detector, state.crop)
+        if (isBatch) state.memory = (state.shape as? CropRect)?.let { EdgeMemory(image.detector, it) }
     }
 }

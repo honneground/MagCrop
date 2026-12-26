@@ -12,7 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import magcrop.core.CropRect
+import magcrop.core.CropShape
 import magcrop.core.EdgeMemory
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -116,7 +116,7 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
     private fun exportSingle(editor: Editor) {
         saving = true
         scope.launch {
-            notice = when (val outcome = exportOne(editor.item, editor.state.crop)) {
+            notice = when (val outcome = exportOne(editor.item, editor.state.shape)) {
                 is Outcome.Saved -> Notice(Res.string.saved, outcome.result)
                 is Outcome.Failed -> Notice(if (outcome.reason == Res.string.write_failed) Res.string.save_failed else outcome.reason)
                 Outcome.Skipped -> null
@@ -128,7 +128,7 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
     private fun replaceResult(editor: Editor, old: Outcome.Saved) {
         saving = true
         scope.launch {
-            when (val outcome = exportOne(editor.item, editor.state.crop)) {
+            when (val outcome = exportOne(editor.item, editor.state.shape)) {
                 is Outcome.Saved -> {
                     editor.item.outcome = outcome
                     val left = delete(listOf(old.result))
@@ -168,7 +168,7 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
         screen = progress.copy(cancelling = true)
     }
 
-    private suspend fun exportOne(item: BatchItem, crop: CropRect, memory: EdgeMemory? = null): Outcome = withContext(Dispatchers.IO) {
+    private suspend fun exportOne(item: BatchItem, crop: CropShape, memory: EdgeMemory? = null): Outcome = withContext(Dispatchers.IO) {
         try {
             store.export(item.source, crop, memory).let { Outcome.Saved(it.result, it.crop, it.unsure.isNotEmpty()) }
         } catch (e: UnreadableImageException) {
@@ -187,7 +187,7 @@ class CropController(private val store: ImageStore, private val scope: Coroutine
         }
     }
 
-    /** Deletes the results of this batch and returns to the editor with the same rectangle. */
+    /** Deletes the results of this batch and returns to the editor with the same crop. */
     fun deleteAndRedo() {
         val current = (screen as? Screen.Finished)?.session ?: return
         load {

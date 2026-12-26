@@ -17,6 +17,11 @@
     <string name="close">Close</string>
     <string name="undo">Undo</string>
     <string name="snap">Snap to edges</string>
+    <string name="free_corners">Free corners</string>
+    <string name="straighten">Straighten</string>
+    <string name="tilt">Tilt %1$s°</string>
+    <string name="turn_left">Turn 0.1° left</string>
+    <string name="turn_right">Turn 0.1° right</string>
     <string name="crop">Crop</string>
     <string name="saving">Saving…</string>
     <plurals name="crop_all">

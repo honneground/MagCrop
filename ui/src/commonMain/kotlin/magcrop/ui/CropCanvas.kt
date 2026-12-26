@@ -30,10 +30,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -48,13 +48,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import magcrop.core.Axis
 import magcrop.core.CropEdge
+import magcrop.core.CropQuad
 import magcrop.core.CropRect
+import magcrop.core.CropShape
 import magcrop.core.EdgeSnapper
 import magcrop.core.ImageSize
+import magcrop.core.Point
+import magcrop.core.QuadHandle
+import magcrop.core.QuadSnapper
 import magcrop.core.get
 import magcrop.core.spanAlong
+import magcrop.core.toQuad
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -99,17 +106,29 @@ private class Viewport(private val image: ImageSize) {
 
     val imageBounds get() = Rect(offset, Size(image.width * scale, image.height * scale))
     fun toImage(point: Offset) = (point - offset) / scale
-    fun toScreen(crop: CropRect) = Rect(
-        crop.left * scale + offset.x, crop.top * scale + offset.y,
-        crop.right * scale + offset.x, crop.bottom * scale + offset.y,
-    )
+    fun toScreen(point: Point) = Offset(point.x * scale + offset.x, point.y * scale + offset.y)
+
+    /** The corners of the crop on screen, clockwise from the top left. */
+    fun toScreen(crop: CropShape): List<Offset> = when (crop) {
+        is CropRect -> crop.toQuad()
+        is CropQuad -> crop
+    }.corners.map(::toScreen)
 }
 
 /** [halo] surrounds the frame so it stays visible on any image. */
 private class CanvasColors(val frame: Color, val snapped: Color, val halo: Color, val shade: Color)
 
-/** A drag in progress. [touch] is the finger on screen, [snapped] the edges currently held. */
-private class ActiveDrag(val edges: List<CropEdge>, val touch: Offset, val snapped: Set<CropEdge>)
+/** A drag in progress. [touch] is the finger on screen. [sides] are being moved and [snapped] ones are currently held. */
+private class ActiveDrag(val sides: Set<Int>, val touch: Offset, val snapped: Set<Int>)
+
+/** Position of the edge among the sides of a [CropQuad]. */
+private val CropEdge.side
+    get() = when (this) {
+        CropEdge.TOP -> 0
+        CropEdge.RIGHT -> 1
+        CropEdge.BOTTOM -> 2
+        CropEdge.LEFT -> 3
+    }
 
 @Composable
 fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
@@ -133,13 +152,26 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
                 val maxScale = 24.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    val edges = edgesNear(viewport.toScreen(editor.state.crop), down.position, radius)
-                    val finished = edges.isEmpty() ||
-                        dragEdges(editor, viewport, edges, down, density, tick) { drag = it }
+                    val frame = viewport.toScreen(editor.state.shape)
+                    val quad = editor.state.quad
+                    val grab = if (quad != null) grabQuad(editor, quad, frame, down.position, radius) else grabEdges(editor, frame, down.position, radius)
+                    val finished = grab != null && drag(editor, viewport, grab, down, density, tick) { drag = it }
                     drag = null
-                    if (edges.isEmpty() || !finished) {
+                    if (!finished) {
                         val moved = transform(viewport, maxScale)
-                        if (!moved && edges.isEmpty()) editor.state.selected = null
+                        if (!moved && grab == null) editor.state.selected = null
+                    }
+                }
+            }
+            .pointerInput(editor) {
+                val maxScale = 24.dp.toPx()
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type != PointerEventType.Scroll) continue
+                        val change = event.changes.first()
+                        viewport.transform(change.position, Offset.Zero, 1.2f.pow(-change.scrollDelta.y), maxScale)
+                        change.consume()
                     }
                 }
             }
@@ -147,23 +179,49 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
     ) {
         if (viewport.scale == 0f) return@Canvas
         drawTiles(editor.image.tiles, viewport.offset, viewport.scale)
-        val frame = viewport.toScreen(editor.state.crop)
+        val frame = viewport.toScreen(editor.state.shape)
         drawShade(viewport.imageBounds, frame, colors.shade)
-        drawFrame(frame, editor.state.selected, colors)
+        drawFrame(frame, editor.state.selected?.side, colors)
         drag?.let {
-            for (edge in it.snapped) drawEdge(frame, edge, colors.snapped, 2.dp + 4.dp * pull)
+            for (side in it.snapped) drawSide(frame, side, colors.snapped, 2.dp + 4.dp * pull)
             drawLoupe(editor, viewport, it, colors)
         }
     }
 }
 
-/** Edges near the finger. Returns two of them near a corner. */
-private fun edgesNear(frame: Rect, point: Offset, radius: Float): List<CropEdge> {
-    if (!frame.inflate(radius).contains(point)) return emptyList()
-    return listOfNotNull(
+/** The part of the crop under the finger. [move] applies a distance in image pixels and tells which sides are held. */
+private class Grab(val sides: Set<Int>, val move: (shift: Offset, pixelsPerDp: Float) -> Held)
+private class Held(val snapped: Set<Int>, val justSnapped: Boolean)
+
+/** Grabs the edges near [point]: two of them near a corner, or null if there are none. */
+private fun grabEdges(editor: Editor, corners: List<Offset>, point: Offset, radius: Float): Grab? {
+    val frame = Rect(corners[0], corners[2])
+    if (!frame.inflate(radius).contains(point)) return null
+    val edges = listOfNotNull(
         nearer(point.x, frame.left, frame.right, radius, CropEdge.LEFT, CropEdge.RIGHT),
         nearer(point.y, frame.top, frame.bottom, radius, CropEdge.TOP, CropEdge.BOTTOM),
-    )
+    ).ifEmpty { return null }
+    val state = editor.state
+    val before = state.crop
+    val size = editor.image.size
+    val snappers = edges.associateWith {
+        EdgeSnapper(editor.image.detector, it.axis, if (it.axis == Axis.VERTICAL) size.width else size.height, before[it])
+    }
+    return Grab(edges.mapTo(HashSet()) { it.side }) { shift, pixelsPerDp ->
+        state.selected = edges.first()
+        val snapped = HashSet<Int>()
+        var justSnapped = false
+        for (edge in edges) {
+            val raw = before[edge] + if (edge.axis == Axis.VERTICAL) shift.x else shift.y
+            val result = snappers.getValue(edge).drag(raw, pixelsPerDp, state.crop.spanAlong(edge), editor.session.snapEnabled)
+            state.move(edge, result.position)
+            if (result.snapped && state.crop[edge] == result.position) {
+                snapped += edge.side
+                if (result.justSnapped) justSnapped = true
+            }
+        }
+        Held(snapped, justSnapped)
+    }
 }
 
 /** Narrow frames get a smaller inner touch range, so the middle can still pan the image. */
@@ -176,51 +234,64 @@ private fun nearer(at: Float, low: Float, high: Float, radius: Float, lowEdge: C
     }
 }
 
-/** Drags crop edges. A second finger cancels the drag and returns false, to zoom instead. */
-private suspend fun AwaitPointerEventScope.dragEdges(
+/** Grabs the free corner near [point], or else the side near it. */
+private fun grabQuad(editor: Editor, quad: CropQuad, corners: List<Offset>, point: Offset, radius: Float): Grab? {
+    val corner = corners.indices.minBy { (corners[it] - point).getDistance() }
+    val side = corners.indices.minBy { (nearestOnSide(corners, it, point) - point).getDistance() }
+    val handle = when {
+        (corners[corner] - point).getDistance() <= radius -> QuadHandle.Corner(corner)
+        (nearestOnSide(corners, side, point) - point).getDistance() <= radius -> QuadHandle.Side(side)
+        else -> return null
+    }
+    val sides = if (handle is QuadHandle.Corner) setOf(corner, (corner + 3) % 4) else setOf(side)
+    val snapper = QuadSnapper(editor.image.detector, handle, quad)
+    return Grab(sides) { shift, pixelsPerDp ->
+        val result = snapper.drag(Point(shift.x, shift.y), pixelsPerDp, editor.session.snapEnabled)
+        editor.state.reshape(result.quad)
+        Held(if (result.snapped) sides else emptySet(), result.justSnapped)
+    }
+}
+
+private fun nearestOnSide(corners: List<Offset>, side: Int, point: Offset): Offset {
+    val from = corners[side]
+    val along = corners[(side + 1) % 4] - from
+    val length = along.getDistanceSquared()
+    if (length == 0f) return from
+    val offset = point - from
+    return from + along * ((offset.x * along.x + offset.y * along.y) / length).coerceIn(0f, 1f)
+}
+
+/** Drags part of the crop. A second finger cancels the drag and returns false, to zoom instead. */
+private suspend fun AwaitPointerEventScope.drag(
     editor: Editor,
     viewport: Viewport,
-    edges: List<CropEdge>,
+    grab: Grab,
     down: PointerInputChange,
     density: Float,
     tick: () -> Unit,
     onDrag: (ActiveDrag) -> Unit,
 ): Boolean {
-    val before = editor.state.crop
-    val size = editor.image.size
-    val snappers = edges.associateWith {
-        EdgeSnapper(editor.image.detector, it.axis, if (it.axis == Axis.VERTICAL) size.width else size.height, before[it])
-    }
+    val state = editor.state
+    val before = state.shape
     // The distance between finger and edge stays constant, so the edge never jumps under the finger.
-    var grab: Offset? = null
+    var origin: Offset? = null
     while (true) {
         val event = awaitPointerEvent()
         if (event.changes.count { it.pressed } > 1) {
-            edges.forEach { editor.state.move(it, before[it]) }
+            state.restore(before)
             return false
         }
         val change = event.changes.firstOrNull { it.id == down.id }
         if (change == null || !change.pressed) {
-            editor.state.selected = edges.first()
-            editor.state.commit(before)
+            if (before is CropRect) state.selected = CropEdge.entries.first { it.side in grab.sides }
+            state.commit(before)
             return true
         }
-        val start = grab ?: change.position.takeIf { (it - down.position).getDistance() > viewConfiguration.touchSlop }?.also { grab = it }
+        val start = origin ?: change.position.takeIf { (it - down.position).getDistance() > viewConfiguration.touchSlop }?.also { origin = it }
         if (start == null) continue
-        editor.state.selected = edges.first()
-        val shift = (change.position - start) / viewport.scale
-        val snapped = HashSet<CropEdge>()
-        for (edge in edges) {
-            val raw = before[edge] + if (edge.axis == Axis.VERTICAL) shift.x else shift.y
-            val result = snappers.getValue(edge)
-                .drag(raw, density / viewport.scale, editor.state.crop.spanAlong(edge), editor.session.snapEnabled)
-            editor.state.move(edge, result.position)
-            if (result.snapped && editor.state.crop[edge] == result.position) {
-                snapped += edge
-                if (result.justSnapped) tick()
-            }
-        }
-        onDrag(ActiveDrag(edges, change.position, snapped))
+        val held = grab.move((change.position - start) / viewport.scale, density / viewport.scale)
+        if (held.justSnapped) tick()
+        onDrag(ActiveDrag(grab.sides, change.position, held.snapped))
         change.consume()
     }
 }
@@ -258,46 +329,45 @@ private fun DrawScope.drawTiles(tiles: List<Tile>, offset: Offset, scale: Float)
     }
 }
 
-private fun DrawScope.drawShade(image: Rect, frame: Rect, color: Color) =
-    clipRect(frame.left, frame.top, frame.right, frame.bottom, ClipOp.Difference) { drawRect(color, image.topLeft, image.size) }
+private fun outline(corners: List<Offset>) = Path().apply {
+    corners.forEachIndexed { i, it -> if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) }
+    close()
+}
 
-private fun DrawScope.drawFrame(frame: Rect, selected: CropEdge?, colors: CanvasColors) {
+private fun DrawScope.drawShade(image: Rect, corners: List<Offset>, color: Color) =
+    clipPath(outline(corners), ClipOp.Difference) { drawRect(color, image.topLeft, image.size) }
+
+private fun DrawScope.drawFrame(corners: List<Offset>, selected: Int?, colors: CanvasColors) {
     for ((color, extra) in listOf(colors.halo to 2.dp, colors.frame to 0.dp)) {
-        drawRect(color, frame.topLeft, frame.size, style = Stroke((2.dp + extra).toPx()))
-        if (selected != null) drawEdge(frame, selected, color, 4.dp + extra)
-        drawHandles(frame, color, (6.dp + extra).toPx())
+        drawPath(outline(corners), color, style = Stroke((2.dp + extra).toPx()))
+        if (selected != null) drawSide(corners, selected, color, 4.dp + extra)
+        drawHandles(corners, color, (6.dp + extra).toPx())
     }
 }
 
-/** Rounded corner brackets, plus a pill in the middle of each edge that is long enough. */
-private fun DrawScope.drawHandles(frame: Rect, color: Color, thickness: Float) {
-    val length = min(20.dp.toPx(), min(frame.width, frame.height) / 3)
-    for ((x, inward) in listOf(frame.left to length, frame.right to -length)) {
-        for ((y, down) in listOf(frame.top to length, frame.bottom to -length)) {
-            val bracket = Path().apply {
-                moveTo(x + inward, y)
-                lineTo(x, y)
-                lineTo(x, y + down)
-            }
-            drawPath(bracket, color, style = Stroke(thickness, cap = StrokeCap.Round, join = StrokeJoin.Round))
+/** Rounded corner brackets, plus a pill in the middle of each side that is long enough. */
+private fun DrawScope.drawHandles(corners: List<Offset>, color: Color, thickness: Float) {
+    val sides = corners.indices.map { corners[(it + 1) % 4] - corners[it] }
+    val length = min(20.dp.toPx(), sides.minOf { it.getDistance() } / 3)
+    for (i in corners.indices) {
+        val after = sides[i] / max(1f, sides[i].getDistance())
+        val before = sides[(i + 3) % 4].let { it / max(1f, it.getDistance()) }
+        val bracket = Path().apply {
+            (corners[i] - before * length).let { moveTo(it.x, it.y) }
+            lineTo(corners[i].x, corners[i].y)
+            (corners[i] + after * length).let { lineTo(it.x, it.y) }
+        }
+        drawPath(bracket, color, style = Stroke(thickness, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        if (sides[i].getDistance() > 96.dp.toPx()) {
+            val middle = corners[i] + sides[i] / 2f
+            val half = after * 12.dp.toPx()
+            drawLine(color, middle - half, middle + half, thickness, StrokeCap.Round)
         }
     }
-    val half = 12.dp.toPx()
-    val room = 96.dp.toPx()
-    if (frame.width > room) for (y in listOf(frame.top, frame.bottom)) {
-        drawLine(color, Offset(frame.center.x - half, y), Offset(frame.center.x + half, y), thickness, StrokeCap.Round)
-    }
-    if (frame.height > room) for (x in listOf(frame.left, frame.right)) {
-        drawLine(color, Offset(x, frame.center.y - half), Offset(x, frame.center.y + half), thickness, StrokeCap.Round)
-    }
 }
 
-private fun DrawScope.drawEdge(frame: Rect, edge: CropEdge, color: Color, width: Dp) = when (edge) {
-    CropEdge.LEFT -> drawLine(color, frame.topLeft, frame.bottomLeft, width.toPx())
-    CropEdge.TOP -> drawLine(color, frame.topLeft, frame.topRight, width.toPx())
-    CropEdge.RIGHT -> drawLine(color, frame.topRight, frame.bottomRight, width.toPx())
-    CropEdge.BOTTOM -> drawLine(color, frame.bottomLeft, frame.bottomRight, width.toPx())
-}
+private fun DrawScope.drawSide(corners: List<Offset>, side: Int, color: Color, width: Dp) =
+    drawLine(color, corners[side], corners[(side + 1) % 4], width.toPx())
 
 /** The loupe shows the pixels at the edge, in the top corner opposite the finger so it stays visible. */
 private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: ActiveDrag, colors: CanvasColors) {
@@ -305,28 +375,17 @@ private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: Active
     val gap = 12.dp.toPx()
     val left = if (drag.touch.x < size.width / 2) size.width - side - gap else gap
     val box = Rect(Offset(left, gap), Size(side, side))
-    val crop = editor.state.crop
-    val finger = viewport.toImage(drag.touch)
-    val x = drag.edges.firstOrNull { it.axis == Axis.VERTICAL }?.let { crop[it].toFloat() }
-    val y = drag.edges.firstOrNull { it.axis == Axis.HORIZONTAL }?.let { crop[it].toFloat() }
-    val center = Offset(
-        x ?: finger.x.coerceIn(0f, editor.image.size.width.toFloat()),
-        y ?: finger.y.coerceIn(0f, editor.image.size.height.toFloat()),
-    )
+    val frame = viewport.toScreen(editor.state.shape)
+    val corner = frame.indices.firstOrNull { it in drag.sides && (it + 3) % 4 in drag.sides }
+    val center = viewport.toImage(if (corner != null) frame[corner] else nearestOnSide(frame, drag.sides.first(), drag.touch))
     val scale = max(LoupePixel.toPx(), viewport.scale)
-    val corner = CornerRadius(LoupeCorner.toPx())
-    clipPath(Path().apply { addRoundRect(RoundRect(box, corner)) }) {
+    val rounding = CornerRadius(LoupeCorner.toPx())
+    clipPath(Path().apply { addRoundRect(RoundRect(box, rounding)) }) {
         drawRect(colors.halo, box.topLeft, box.size)
         drawTiles(editor.image.tiles, box.center - center * scale, scale)
-        for (edge in drag.edges) {
-            val color = if (edge in drag.snapped) colors.snapped else colors.frame
-            if (edge.axis == Axis.VERTICAL) {
-                drawLine(color, Offset(box.center.x, box.top), Offset(box.center.x, box.bottom), 2.dp.toPx())
-            } else {
-                drawLine(color, Offset(box.left, box.center.y), Offset(box.right, box.center.y), 2.dp.toPx())
-            }
-        }
+        val enlarged = frame.map { box.center + (viewport.toImage(it) - center) * scale }
+        for (moving in drag.sides) drawSide(enlarged, moving, if (moving in drag.snapped) colors.snapped else colors.frame, 2.dp)
     }
-    val outline = if (drag.snapped.isEmpty()) colors.frame else colors.snapped
-    drawRoundRect(outline, box.topLeft, box.size, corner, Stroke(4.dp.toPx()))
+    val rim = if (drag.snapped.isEmpty()) colors.frame else colors.snapped
+    drawRoundRect(rim, box.topLeft, box.size, rounding, Stroke(4.dp.toPx()))
 }

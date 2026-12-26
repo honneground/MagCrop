@@ -2,7 +2,7 @@ package magcrop.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
 import magcrop.core.CropEdge
-import magcrop.core.CropRect
+import magcrop.core.CropShape
 import magcrop.core.EdgeDetector
 import magcrop.core.EdgeMemory
 import magcrop.core.ImageSize
@@ -12,8 +12,8 @@ class Tile(val left: Int, val top: Int, val bitmap: ImageBitmap)
 
 class LoadedImage(val size: ImageSize, val tiles: List<Tile>, val detector: EdgeDetector)
 
-/** The file [result] and the rectangle used for it. [unsure] holds the edges without a clear match in the image. */
-class Exported(val result: String, val crop: CropRect, val unsure: Set<CropEdge> = emptySet())
+/** The file [result] and the crop used for it. [unsure] holds the edges without a clear match in the image. */
+class Exported(val result: String, val crop: CropShape, val unsure: Set<CropEdge> = emptySet())
 
 /** The image cannot be read or is corrupt. */
 class UnreadableImageException(image: String, cause: Throwable? = null) : Exception("Cannot read $image", cause)
@@ -35,9 +35,9 @@ interface ImageStore {
     /**
      * Crops the original into a new file. Leaves nothing behind on failure.
      *
-     * With a [memory], the edges are first looked up again in this image.
+     * With a [memory], the edges are first looked up again in this image. Free corners are straightened into a rectangle.
      */
-    fun export(image: String, crop: CropRect, memory: EdgeMemory? = null): Exported
+    fun export(image: String, crop: CropShape, memory: EdgeMemory? = null): Exported
 
     /** Returns false if the image still exists afterwards. */
     fun delete(image: String): Boolean

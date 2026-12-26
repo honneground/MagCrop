@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -31,22 +32,34 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 import magcrop.core.Axis
 import magcrop.core.CropEdge
-import magcrop.core.CropRect
+import magcrop.core.CropQuad
+import magcrop.core.CropShape
 import magcrop.core.get
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -55,6 +68,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 private val SidePaneWidth = 360.dp
+private const val MAX_TILT = 45f
 
 @Composable
 fun EditorScreen(
@@ -96,7 +110,7 @@ fun EditorScreen(
 
 @Composable
 private fun EditorBar(editor: Editor, onClose: () -> Unit) {
-    val crop = editor.state.crop
+    val (width, height) = editor.state.shape.outputSize
     TopAppBar(
         title = {
             Text(
@@ -104,7 +118,7 @@ private fun EditorBar(editor: Editor, onClose: () -> Unit) {
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
         },
-        subtitle = { Text(stringResource(Res.string.size, crop.right - crop.left, crop.bottom - crop.top)) },
+        subtitle = { Text(stringResource(Res.string.size, width, height)) },
         navigationIcon = {
             IconButton(onClose, IconButtonDefaults.shapes()) {
                 Icon(painterResource(Res.drawable.ic_close), stringResource(Res.string.close))
@@ -122,8 +136,9 @@ private fun EditorBar(editor: Editor, onClose: () -> Unit) {
 }
 
 @Composable
-private fun EditorActions(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>, saving: Boolean, onExport: () -> Unit) {
+private fun EditorActions(editor: Editor, plan: List<Pair<BatchItem, CropShape?>>, saving: Boolean, onExport: () -> Unit) {
     Column(Modifier.widthIn(max = MaxActionWidth).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+        editor.state.quad?.let { TiltSlider(editor.state, it) }
         EdgeToolbar(editor)
         val count = plan.count { it.second != null }
         PrimaryAction(
@@ -142,11 +157,13 @@ private fun EditorActions(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>
 
 /** Says what the selected image does and which images will be left out. */
 @Composable
-private fun BatchHint(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>) {
+private fun BatchHint(editor: Editor, plan: List<Pair<BatchItem, CropShape?>>) {
     val skipped = plan.count { it.second == null }
     val unreadable = editor.session.items.count { it.size == null }
+    // Only upright edges can be looked up in other images.
+    val canSnapEach = editor.state.quad == null
     val hints = listOfNotNull(
-        stringResource(if (editor.session.snapEach) Res.string.snap_each_hint else Res.string.reference_hint),
+        stringResource(if (editor.session.snapEach && canSnapEach) Res.string.snap_each_hint else Res.string.reference_hint),
         if (skipped > 0) stringResource(Res.string.skip_hint, skipped) else null,
         if (unreadable > 0) stringResource(Res.string.unreadable_hint, unreadable) else null,
     )
@@ -158,16 +175,18 @@ private fun BatchHint(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>) {
             color = if (skipped + unreadable > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         val snapEach = editor.session.snapEach
-        FilledTonalToggleButton(snapEach, { editor.session.snapEach = it }) { Text(stringResource(Res.string.snap_each)) }
+        if (canSnapEach) {
+            FilledTonalToggleButton(snapEach, { editor.session.snapEach = it }) { Text(stringResource(Res.string.snap_each)) }
+        }
     }
 }
 
 /** Index of the first image to show, so the selected one is in view with some before it. */
-private fun startIndex(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>) = max(0, plan.indexOfFirst { it.first == editor.item } - 2)
+private fun startIndex(editor: Editor, plan: List<Pair<BatchItem, CropShape?>>) = max(0, plan.indexOfFirst { it.first == editor.item } - 2)
 
 /** The images of this batch in one row. */
 @Composable
-private fun BatchStrip(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>, onSelect: (BatchItem) -> Unit) {
+private fun BatchStrip(editor: Editor, plan: List<Pair<BatchItem, CropShape?>>, onSelect: (BatchItem) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
         BatchHint(editor, plan)
         LazyRow(
@@ -186,7 +205,7 @@ private fun BatchStrip(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>, o
 
 /** The images of this batch in a grid, for the side pane. */
 @Composable
-private fun BatchGrid(editor: Editor, plan: List<Pair<BatchItem, CropRect?>>, onSelect: (BatchItem) -> Unit, modifier: Modifier = Modifier) {
+private fun BatchGrid(editor: Editor, plan: List<Pair<BatchItem, CropShape?>>, onSelect: (BatchItem) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         BatchHint(editor, plan)
         LazyVerticalGrid(
@@ -219,37 +238,84 @@ private fun BatchThumbnail(item: BatchItem, current: Boolean, included: Boolean,
     )
 }
 
-/** Turns snapping on or off and moves the selected edge pixel by pixel. */
+/** Turns snapping and free corners on or off, and makes the smallest possible changes. */
 @Composable
 private fun EdgeToolbar(editor: Editor) {
-    val edge = editor.state.selected
+    val state = editor.state
     val session = editor.session
     HorizontalFloatingToolbar(expanded = true) {
         FilledTonalIconToggleButton(session.snapEnabled, { session.snapEnabled = it }, IconButtonDefaults.toggleableShapes()) {
             Icon(painterResource(Res.drawable.ic_magnet), stringResource(Res.string.snap))
         }
+        FilledTonalIconToggleButton(state.quad != null, state::setFree, IconButtonDefaults.toggleableShapes()) {
+            Icon(painterResource(Res.drawable.ic_free), stringResource(Res.string.free_corners))
+        }
         Spacer(Modifier.width(8.dp))
-        val sideways = edge == null || edge.axis == Axis.VERTICAL
-        NudgeButton(editor, -1, if (sideways) Res.string.nudge_left else Res.string.nudge_up, if (sideways) 0f else 90f)
-        Text(
-            when (edge) {
-                null -> stringResource(Res.string.select_edge)
-                CropEdge.LEFT -> stringResource(Res.string.edge_left, editor.state.crop[edge])
-                CropEdge.TOP -> stringResource(Res.string.edge_top, editor.state.crop[edge])
-                CropEdge.RIGHT -> stringResource(Res.string.edge_right, editor.state.crop[edge])
-                CropEdge.BOTTOM -> stringResource(Res.string.edge_bottom, editor.state.crop[edge])
-            },
-            Modifier.align(Alignment.CenterVertically).widthIn(min = 112.dp),
-            style = MaterialTheme.typography.labelLargeEmphasized,
-            textAlign = TextAlign.Center,
-        )
-        NudgeButton(editor, 1, if (sideways) Res.string.nudge_right else Res.string.nudge_down, if (sideways) 180f else 270f)
+        val quad = state.quad
+        if (quad != null) TiltButtons(state, quad) else EdgeButtons(state)
     }
 }
 
+/** Moves the selected edge pixel by pixel. */
 @Composable
-private fun NudgeButton(editor: Editor, delta: Int, description: StringResource, rotation: Float) {
-    IconButton({ editor.state.nudge(delta) }, IconButtonDefaults.shapes(), enabled = editor.state.selected != null) {
+private fun RowScope.EdgeButtons(state: CropState) {
+    val edge = state.selected
+    val sideways = edge == null || edge.axis == Axis.VERTICAL
+    StepButton(if (sideways) Res.string.nudge_left else Res.string.nudge_up, if (sideways) 0f else 90f, edge != null) { state.nudge(-1) }
+    ToolbarLabel(
+        when (edge) {
+            null -> stringResource(Res.string.select_edge)
+            CropEdge.LEFT -> stringResource(Res.string.edge_left, state.crop[edge])
+            CropEdge.TOP -> stringResource(Res.string.edge_top, state.crop[edge])
+            CropEdge.RIGHT -> stringResource(Res.string.edge_right, state.crop[edge])
+            CropEdge.BOTTOM -> stringResource(Res.string.edge_bottom, state.crop[edge])
+        },
+    )
+    StepButton(if (sideways) Res.string.nudge_right else Res.string.nudge_down, if (sideways) 180f else 270f, edge != null) { state.nudge(1) }
+}
+
+/** Turns the crop by a tenth of a degree. */
+@Composable
+private fun RowScope.TiltButtons(state: CropState, quad: CropQuad) {
+    StepButton(Res.string.turn_left, 0f) { state.rotate(-0.1f) }
+    val tenths = (quad.tilt * 10).roundToInt()
+    ToolbarLabel(stringResource(Res.string.tilt, "${if (tenths < 0) "−" else ""}${abs(tenths) / 10}.${abs(tenths) % 10}"))
+    StepButton(Res.string.turn_right, 180f) { state.rotate(0.1f) }
+}
+
+@Composable
+private fun RowScope.ToolbarLabel(text: String) = Text(
+    text,
+    Modifier.align(Alignment.CenterVertically).widthIn(min = 96.dp),
+    style = MaterialTheme.typography.labelLargeEmphasized,
+    textAlign = TextAlign.Center,
+)
+
+@Composable
+private fun StepButton(description: StringResource, rotation: Float, enabled: Boolean = true, onClick: () -> Unit) {
+    IconButton(onClick, IconButtonDefaults.shapes(), enabled = enabled) {
         Icon(painterResource(Res.drawable.ic_chevron), stringResource(description), Modifier.rotate(rotation))
     }
+}
+
+/** Turns the crop to straighten tilted content. Holds at zero, so upright is easy to find again. */
+@Composable
+private fun TiltSlider(state: CropState, quad: CropQuad) {
+    var before by remember { mutableStateOf<CropQuad?>(null) }
+    val label = stringResource(Res.string.straighten)
+    val slider = rememberSliderState(trackRange = -MAX_TILT..MAX_TILT)
+    SideEffect { slider.value = quad.tilt.coerceIn(-MAX_TILT, MAX_TILT) }
+    Slider(
+        slider,
+        onValueChange = {
+            val from = before ?: quad.also { start -> before = start }
+            state.tilt(from, if (abs(it) < 0.7f) 0f else it)
+        },
+        modifier = Modifier.semantics { contentDescription = label },
+        onValueChangeFinished = {
+            before?.let(state::commit)
+            before = null
+        },
+        track = { SliderDefaults.CenteredTrack(it) },
+    )
 }

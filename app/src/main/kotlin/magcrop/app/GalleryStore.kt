@@ -4,7 +4,10 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorSpace
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -13,10 +16,11 @@ import android.util.Size
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
+import magcrop.core.CropQuad
 import magcrop.core.CropRect
+import magcrop.core.CropShape
 import magcrop.core.EdgeDetector
 import magcrop.core.EdgeMemory
-import magcrop.core.FoundCrop
 import magcrop.core.ImageSize
 import magcrop.core.PixelImage
 import magcrop.ui.Exported
@@ -43,7 +47,7 @@ class GalleryStore(private val resolver: ContentResolver) : ImageStore {
 
     override fun load(image: String) = checkMemory { resolver.loadImage(image.toUri()) }
 
-    override fun export(image: String, crop: CropRect, memory: EdgeMemory?) = checkMemory { resolver.exportCrop(image.toUri(), crop, memory) }
+    override fun export(image: String, crop: CropShape, memory: EdgeMemory?) = checkMemory { resolver.exportCrop(image.toUri(), crop, memory) }
 
     override fun delete(image: String): Boolean {
         val uri = image.toUri()
@@ -158,12 +162,15 @@ private fun losslessWebp() =
 
 fun ContentResolver.exists(uri: Uri): Boolean = query(uri, null, null, null, null)?.use { it.count > 0 } ?: false
 
-private fun ContentResolver.exportCrop(source: Uri, reference: CropRect, memory: EdgeMemory?): Exported {
+private fun ContentResolver.exportCrop(source: Uri, reference: CropShape, memory: EdgeMemory?): Exported {
     val format = formatFor(readBounds(source).outMimeType)
     val full = decodeUpright(source)
-    val found = memory?.find(full.toDetector()) ?: FoundCrop(reference, emptySet())
-    val crop = found.crop
-    val cropped = Bitmap.createBitmap(full, crop.left, crop.top, crop.right - crop.left, crop.bottom - crop.top)
+    val found = memory?.find(full.toDetector())
+    val crop = found?.crop ?: reference
+    val cropped = when (crop) {
+        is CropRect -> Bitmap.createBitmap(full, crop.left, crop.top, crop.right - crop.left, crop.bottom - crop.top)
+        is CropQuad -> full.straightened(crop)
+    }
 
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, freeName("${baseName(source)}_crop", format.extension))
@@ -179,11 +186,19 @@ private fun ContentResolver.exportCrop(source: Uri, reference: CropRect, memory:
         if (!written) throw IOException("Cannot encode as ${format.mime}")
         copyDate(source, target)
         update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        return Exported(target.toString(), crop, found.unsure)
+        return Exported(target.toString(), crop, found?.unsure.orEmpty())
     } catch (e: Throwable) {
         delete(target, null, null)
         throw e
     }
+}
+
+private fun Bitmap.straightened(crop: CropQuad): Bitmap {
+    val (width, height) = crop.outputSize
+    val result = Bitmap.createBitmap(width, height, config ?: Bitmap.Config.ARGB_8888, hasAlpha(), colorSpace ?: ColorSpace.get(ColorSpace.Named.SRGB))
+    val matrix = Matrix().apply { setValues(crop.toOutput()) }
+    Canvas(result).drawBitmap(this, matrix, Paint(Paint.FILTER_BITMAP_FLAG))
+    return result
 }
 
 private fun ContentResolver.baseName(uri: Uri): String {
