@@ -114,12 +114,32 @@ const magcrop = (() => {
     };
 })();
 
-function showUnsupported() {
-    const text = document.getElementById("message");
-    if (text) text.textContent = "MagCrop needs a newer browser. Try the current version of Chrome, Edge, Firefox or Safari.";
+function showMessage(text) {
+    const message = document.getElementById("message");
+    if (message) message.textContent = text;
 }
 
-addEventListener("error", showUnsupported);
-addEventListener("unhandledrejection", showUnsupported);
+/** Tries two tiny modules with the newest features that the app needs: garbage collection and exceptions. */
+function isSupported() {
+    const header = [0, 0x61, 0x73, 0x6D, 1, 0, 0, 0];
+    const struct = [1, 5, 1, 0x5F, 1, 0x78, 0];
+    const tryCatch = [1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 10, 8, 1, 6, 0, 6, 0x40, 0x19, 11, 11];
+    return typeof WebAssembly === "object"
+        && [struct, tryCatch].every((section) => WebAssembly.validate(new Uint8Array([...header, ...section])));
+}
 
-if ("serviceWorker" in navigator && location.hostname !== "localhost") navigator.serviceWorker.register("sw.js");
+// Errors are no sign of an old browser: extensions and harmless layout warnings cause them too.
+if (isSupported()) {
+    const app = document.createElement("script");
+    app.src = "magcrop.js";
+    app.onerror = () => showMessage("MagCrop couldn't be loaded. Check your connection and reload the page.");
+    document.body.append(app);
+    setTimeout(() => showMessage("This is taking longer than usual. If nothing happens, reload the page."), 20_000);
+} else {
+    showMessage("MagCrop needs a newer browser. Try the current version of Chrome, Edge, Firefox or Safari.");
+}
+
+if ("serviceWorker" in navigator && location.hostname !== "localhost") {
+    // Without it, the app still works while online.
+    navigator.serviceWorker.register("sw.js").catch((error) => console.warn("Not available offline:", error));
+}
