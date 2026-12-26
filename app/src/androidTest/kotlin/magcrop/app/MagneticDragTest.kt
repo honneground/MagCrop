@@ -18,16 +18,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.test.platform.app.InstrumentationRegistry
-import magcrop.core.Axis
-import magcrop.core.CropEdge
-import magcrop.core.ImageSize
-import magcrop.core.get
-import org.junit.After
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import magcrop.core.Axis
+import magcrop.core.CropEdge
+import magcrop.core.ImageSize
+import magcrop.core.get
+import magcrop.ui.BatchItem
+import magcrop.ui.CropCanvas
+import magcrop.ui.Editor
+import magcrop.ui.MagCropTheme
+import magcrop.ui.Session
+import org.junit.After
 
 /** Drags crop edges on the real canvas with injected touches, moving in small steps like a finger. */
 class MagneticDragTest {
@@ -72,8 +77,8 @@ class MagneticDragTest {
     private fun show(bitmap: Bitmap): Editor {
         val file = File(context.cacheDir, "drag.png")
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        val image = context.contentResolver.loadImage(Uri.fromFile(file)).also { file.delete() }
-        val item = BatchItem(0, image.uri, ImageSize(bitmap.width, bitmap.height))
+        val image = GalleryStore(context.contentResolver).load(Uri.fromFile(file).toString()).also { file.delete() }
+        val item = BatchItem(0, file.path, ImageSize(bitmap.width, bitmap.height))
         val editor = Editor(Session(listOf(item)), item, image)
         instrumentation.runOnMainSync {
             activity.setContent {
@@ -108,13 +113,21 @@ class MagneticDragTest {
             check(instrumentation.uiAutomation.injectInputEvent(event, true))
             event.recycle()
         }
-        // The first movement only starts the drag, so it does not count towards the distance.
-        val slop = 10 * density
+        // Android predicts where a moving finger is heading, but not after a pause. People pause before letting go too.
+        fun pause() = SystemClock.sleep(40)
+        // The first movement only starts the drag and must clearly pass the system threshold. It does not count towards the distance.
+        val slop = 16 * density
         val distance = abs(release - from) * scale
         val steps = (distance / STEP).toInt().coerceAtLeast(3)
         touch(MotionEvent.ACTION_DOWN, 0f)
+        pause()
         touch(MotionEvent.ACTION_MOVE, slop)
-        for (step in 1..steps) touch(MotionEvent.ACTION_MOVE, slop + distance * step / steps)
+        pause()
+        for (step in 1..steps) {
+            if (step == steps) pause()
+            touch(MotionEvent.ACTION_MOVE, slop + distance * step / steps)
+        }
+        pause()
         touch(MotionEvent.ACTION_UP, slop + distance)
         instrumentation.waitForIdleSync()
         var result = 0

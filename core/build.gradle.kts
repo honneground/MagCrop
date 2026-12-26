@@ -1,25 +1,17 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    kotlin("jvm")
-}
-
-// The Android app uses this module, so the bytecode stays at 17.
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+    kotlin("multiplatform")
 }
 
 kotlin {
     explicitApi()
-    compilerOptions { jvmTarget = JvmTarget.JVM_17 }
+    // The Android app uses this module, so the bytecode stays at 17.
+    jvm { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
+    sourceSets.jvmTest.dependencies { implementation(kotlin("test")) }
 }
 
-dependencies {
-    testImplementation(kotlin("test"))
-}
-
-tasks.test {
+tasks.named<Test>("jvmTest") {
     useJUnitPlatform()
     systemProperty("java.awt.headless", "true")
     // The accuracy tests are independent, so run them in parallel.

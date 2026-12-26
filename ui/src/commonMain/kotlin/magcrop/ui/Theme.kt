@@ -1,7 +1,5 @@
-package magcrop.app
+package magcrop.ui
 
-import android.os.Build
-import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -20,8 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.expressiveLightColorScheme
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -31,28 +27,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.painterResource
 
-/** Material 3 Expressive, with colours from the wallpaper where Android supports it. */
+/** Material 3 Expressive, with colours from the wallpaper where the system provides them. */
 @Composable
 fun MagCropTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
     val dark = isSystemInDarkTheme()
-    val colors = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> expressiveLightColorScheme()
-    }
+    val colors = systemColorScheme(dark) ?: if (dark) darkColorScheme() else expressiveLightColorScheme()
     MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), content = content)
 }
 
 /** An icon on a Material shape that springs into place when it appears. */
 @Composable
-fun HeroShape(@DrawableRes icon: Int, polygon: RoundedPolygon, size: Dp, container: Color, content: Color) {
+fun HeroShape(icon: DrawableResource, polygon: RoundedPolygon, size: Dp, container: Color, content: Color) {
     val entrance = remember { Animatable(0f) }
     val spec = MaterialTheme.motionScheme.slowSpatialSpec<Float>()
     LaunchedEffect(Unit) { entrance.animateTo(1f, spec) }
@@ -74,7 +65,7 @@ fun HeroShape(@DrawableRes icon: Int, polygon: RoundedPolygon, size: Dp, contain
 
 /** The main action of a screen. */
 @Composable
-fun PrimaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true, @DrawableRes icon: Int? = null) {
+fun PrimaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true, icon: DrawableResource? = null) {
     val height = ButtonDefaults.MediumContainerHeight
     Button(
         onClick,
@@ -98,7 +89,7 @@ fun SecondaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true) 
 }
 
 @Composable
-private fun RowScope.ActionLabel(text: String, @DrawableRes icon: Int?, height: Dp) {
+private fun RowScope.ActionLabel(text: String, icon: DrawableResource?, height: Dp) {
     if (icon != null) {
         Icon(painterResource(icon), null, Modifier.size(ButtonDefaults.iconSizeFor(height)))
         Spacer(Modifier.size(8.dp))

@@ -1,7 +1,5 @@
-package magcrop.app
+package magcrop.ui
 
-import android.net.Uri
-import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -12,17 +10,19 @@ import magcrop.core.ImageSize
 import magcrop.core.get
 import magcrop.core.moved
 import magcrop.core.planBatch
+import magcrop.ui.resources.*
+import org.jetbrains.compose.resources.StringResource
 
 /** What happened to an image. Null while it has not been processed. */
 sealed interface Outcome {
-    class Saved(val result: Uri) : Outcome
-    class Failed(@param:StringRes val reason: Int) : Outcome
+    class Saved(val result: String) : Outcome
+    class Failed(val reason: StringResource) : Outcome
     data object Skipped : Outcome
 }
 
-/** An image the user picked. [size] is null if it cannot be opened. */
-class BatchItem(val index: Int, val uri: Uri, val size: ImageSize?) {
-    var outcome by mutableStateOf<Outcome?>(if (size == null) Outcome.Failed(R.string.open_failed) else null)
+/** An image the user picked, addressed by [source] in the [ImageStore]. [size] is null if it cannot be opened. */
+class BatchItem(val index: Int, val source: String, val size: ImageSize?) {
+    var outcome by mutableStateOf<Outcome?>(if (size == null) Outcome.Failed(Res.string.open_failed) else null)
 
     /** Can still be cropped: neither saved nor failed. */
     val isOpen get() = outcome == null || outcome == Outcome.Skipped

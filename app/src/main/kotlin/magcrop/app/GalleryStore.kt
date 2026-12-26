@@ -8,35 +8,78 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
-import androidx.compose.ui.graphics.ImageBitmap
+import android.util.Log
+import android.util.Size
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.net.toUri
 import androidx.exifinterface.media.ExifInterface
 import magcrop.core.CropRect
 import magcrop.core.EdgeDetector
 import magcrop.core.ImageSize
 import magcrop.core.PixelImage
+import magcrop.ui.ImageStore
+import magcrop.ui.ImageTooLargeException
+import magcrop.ui.LoadedImage
+import magcrop.ui.Tile
+import magcrop.ui.UnreadableImageException
 import java.io.IOException
 import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Part of an image for display. Textures have a size limit, so long screenshots are drawn in tiles. */
-class Tile(val left: Int, val top: Int, val bitmap: ImageBitmap)
-
-class LoadedImage(val uri: Uri, val size: ImageSize, val tiles: List<Tile>, val detector: EdgeDetector)
-
 private const val TILE_SIZE = 4096
 private const val JPEG_QUALITY = 95
 private const val FOLDER = "Pictures/MagCrop"
 private const val EXIF_DATE = "yyyy:MM:dd HH:mm:ss"
+private const val THUMBNAIL_SIZE = 256
 
-fun ContentResolver.loadImage(uri: Uri): LoadedImage {
+/** Reads images from content URIs and saves results to the gallery. */
+class GalleryStore(private val resolver: ContentResolver) : ImageStore {
+    override fun readSize(image: String) = resolver.readSize(image.toUri())
+
+    override fun load(image: String) = checkMemory { resolver.loadImage(image.toUri()) }
+
+    override fun export(image: String, crop: CropRect) = checkMemory { resolver.exportCrop(image.toUri(), crop).toString() }
+
+    override fun delete(image: String): Boolean {
+        val uri = image.toUri()
+        return try {
+            resolver.delete(uri, null, null)
+            true
+        } catch (e: SecurityException) {
+            warn("Could not delete", e)
+            !resolver.exists(uri) // The user may already have deleted it in the gallery.
+        }
+    }
+
+    override fun thumbnail(image: String) =
+        try {
+            resolver.loadThumbnail(image.toUri(), Size(THUMBNAIL_SIZE, THUMBNAIL_SIZE), null).asImageBitmap()
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+
+    override fun warn(message: String, cause: Throwable) {
+        Log.w("MagCrop", message, cause)
+    }
+
+    private inline fun <T> checkMemory(block: () -> T): T =
+        try {
+            block()
+        } catch (e: OutOfMemoryError) {
+            throw ImageTooLargeException(e)
+        }
+}
+
+private fun ContentResolver.loadImage(uri: Uri): LoadedImage {
     val bitmap = decodeUpright(uri)
     val size = ImageSize(bitmap.width, bitmap.height)
     val pixels = IntArray(size.width * size.height)
     bitmap.getPixels(pixels, 0, size.width, 0, 0, size.width, size.height)
-    return LoadedImage(uri, size, bitmap.toTiles(), EdgeDetector(PixelImage(size.width, size.height, pixels)))
+    return LoadedImage(size, bitmap.toTiles(), EdgeDetector(PixelImage(size.width, size.height, pixels)))
 }
 
 private fun Bitmap.toTiles(): List<Tile> {
@@ -50,11 +93,7 @@ private fun Bitmap.toTiles(): List<Tile> {
     return tiles
 }
 
-/** The image cannot be read or is corrupt. */
-class UnreadableImageException(uri: Uri, cause: Throwable? = null) : IOException("Cannot read $uri", cause)
-
-/** Reads only the header and returns the size after rotation. */
-fun ContentResolver.readSize(uri: Uri): ImageSize {
+private fun ContentResolver.readSize(uri: Uri): ImageSize {
     val bounds = readBounds(uri)
     val sideways = (readExif(uri)?.rotationDegrees ?: 0) % 180 != 0
     return if (sideways) ImageSize(bounds.outHeight, bounds.outWidth) else ImageSize(bounds.outWidth, bounds.outHeight)
@@ -63,14 +102,14 @@ fun ContentResolver.readSize(uri: Uri): ImageSize {
 private fun ContentResolver.readBounds(uri: Uri): BitmapFactory.Options {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     open(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw UnreadableImageException(uri)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw UnreadableImageException(uri.toString())
     return bounds
 }
 
 /** Decodes the image and applies its rotation. */
 private fun ContentResolver.decodeUpright(uri: Uri): Bitmap {
     val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-    val bitmap = open(uri).use { BitmapFactory.decodeStream(it, null, options) } ?: throw UnreadableImageException(uri)
+    val bitmap = open(uri).use { BitmapFactory.decodeStream(it, null, options) } ?: throw UnreadableImageException(uri.toString())
     val exif = readExif(uri) ?: return bitmap
     if (!exif.isFlipped && exif.rotationDegrees == 0) return bitmap
     val matrix = Matrix().apply {
@@ -84,10 +123,10 @@ private fun ContentResolver.open(uri: Uri): InputStream =
     try {
         openInputStream(uri)
     } catch (e: IOException) {
-        throw UnreadableImageException(uri, e)
+        throw UnreadableImageException(uri.toString(), e)
     } catch (e: SecurityException) {
-        throw UnreadableImageException(uri, e)
-    } ?: throw UnreadableImageException(uri)
+        throw UnreadableImageException(uri.toString(), e)
+    } ?: throw UnreadableImageException(uri.toString())
 
 private fun ContentResolver.readExif(uri: Uri): ExifInterface? =
     try {
@@ -110,11 +149,10 @@ private fun losslessWebp() =
     // On older versions, quality 100 means lossless.
     if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP
 
-/** The user may already have deleted the result in the gallery. */
 fun ContentResolver.exists(uri: Uri): Boolean = query(uri, null, null, null, null)?.use { it.count > 0 } ?: false
 
 /** Crops the original into a new gallery file and returns its address. Leaves nothing behind on failure. */
-fun ContentResolver.exportCrop(source: Uri, crop: CropRect): Uri {
+private fun ContentResolver.exportCrop(source: Uri, crop: CropRect): Uri {
     val format = formatFor(readBounds(source).outMimeType)
     val full = decodeUpright(source)
     val cropped = Bitmap.createBitmap(full, crop.left, crop.top, crop.right - crop.left, crop.bottom - crop.top)

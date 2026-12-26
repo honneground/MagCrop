@@ -1,15 +1,10 @@
-package magcrop.app
+package magcrop.ui
 
-import android.app.Application
-import android.net.Uri
-import android.util.Log
-import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -18,9 +13,11 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import magcrop.core.CropRect
+import magcrop.ui.resources.*
+import org.jetbrains.compose.resources.StringResource
 
 /** Something to tell the user. [result] is a file that was just exported and can be deleted again. */
-class Notice(@param:StringRes val text: Int, val result: Uri? = null, val count: Int = 0)
+class Notice(val text: StringResource, val result: String? = null, val count: Int = 0)
 
 sealed interface Screen {
     data object Start : Screen
@@ -30,9 +27,8 @@ sealed interface Screen {
     class Finished(val session: Session) : Screen
 }
 
-class CropViewModel(application: Application) : AndroidViewModel(application) {
-    private val resolver get() = getApplication<Application>().contentResolver
-
+/** The state of the app and everything the user can do. Call it from the main thread only. */
+class CropController(private val store: ImageStore, private val scope: CoroutineScope) {
     var screen by mutableStateOf<Screen>(Screen.Start)
         private set
     var saving by mutableStateOf(false)
@@ -41,18 +37,18 @@ class CropViewModel(application: Application) : AndroidViewModel(application) {
     private var session: Session? = null
     private var loadJob: Job? = null
 
-    fun open(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    fun open(images: List<String>) {
+        if (images.isEmpty()) return
         if (screen is Screen.Exporting) {
-            notice = Notice(R.string.busy)
+            notice = Notice(Res.string.busy)
             return
         }
         session = null
         load {
             val items = withContext(Dispatchers.IO) {
-                uris.distinct().mapIndexed { index, uri ->
+                images.distinct().mapIndexed { index, image ->
                     ensureActive()
-                    BatchItem(index, uri, readSizeOrNull(uri))
+                    BatchItem(index, image, readSizeOrNull(image))
                 }
             }
             val opened = Session(items)
@@ -96,10 +92,10 @@ class CropViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun exportSingle(editor: Editor) {
         saving = true
-        viewModelScope.launch {
+        scope.launch {
             notice = when (val outcome = exportOne(editor.item, editor.state.crop)) {
-                is Outcome.Saved -> Notice(R.string.saved, outcome.result)
-                is Outcome.Failed -> Notice(if (outcome.reason == R.string.write_failed) R.string.save_failed else outcome.reason)
+                is Outcome.Saved -> Notice(Res.string.saved, outcome.result)
+                is Outcome.Failed -> Notice(if (outcome.reason == Res.string.write_failed) Res.string.save_failed else outcome.reason)
                 Outcome.Skipped -> null
             }
             saving = false
@@ -113,7 +109,7 @@ class CropViewModel(application: Application) : AndroidViewModel(application) {
         screen = Screen.Exporting(0, chosen.size)
         skipped.forEach { (item, _) -> item.outcome = Outcome.Skipped }
         chosen.forEach { (item, _) -> item.outcome = null }
-        viewModelScope.launch {
+        scope.launch {
             for ((item, crop) in chosen) {
                 val progress = screen as Screen.Exporting
                 if (progress.cancelling) break
@@ -132,20 +128,20 @@ class CropViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun exportOne(item: BatchItem, crop: CropRect): Outcome = withContext(Dispatchers.IO) {
         try {
-            Outcome.Saved(resolver.exportCrop(item.uri, crop))
+            Outcome.Saved(store.export(item.source, crop))
         } catch (e: UnreadableImageException) {
-            failed(e, R.string.open_failed)
-        } catch (e: OutOfMemoryError) {
-            failed(e, R.string.too_large)
+            failed(e, Res.string.open_failed)
+        } catch (e: ImageTooLargeException) {
+            failed(e, Res.string.too_large)
         } catch (e: Exception) {
-            failed(e, R.string.write_failed)
+            failed(e, Res.string.write_failed)
         }
     }
 
-    fun deleteResult(uri: Uri) {
-        viewModelScope.launch {
-            val left = delete(listOf(uri))
-            notice = if (left.isEmpty()) Notice(R.string.deleted) else Notice(R.string.delete_failed, count = left.size)
+    fun deleteResult(image: String) {
+        scope.launch {
+            val left = delete(listOf(image))
+            notice = if (left.isEmpty()) Notice(Res.string.deleted) else Notice(Res.string.delete_failed, count = left.size)
         }
     }
 
@@ -163,28 +159,19 @@ class CropViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             currentCoroutineContext().ensureActive()
-            if (left.isNotEmpty()) notice = Notice(R.string.delete_failed, count = left.size)
+            if (left.isNotEmpty()) notice = Notice(Res.string.delete_failed, count = left.size)
             edit(current, current.openItems.firstOrNull())
         }
     }
 
     /** Returns the files that could not be deleted. */
-    private suspend fun delete(uris: List<Uri>): List<Uri> = withContext(Dispatchers.IO) {
-        uris.filter { uri ->
-            try {
-                resolver.delete(uri, null, null)
-                false
-            } catch (e: SecurityException) {
-                Log.w(TAG, "Could not delete", e)
-                resolver.exists(uri) // A file that is already gone does not count as a failure.
-            }
-        }
-    }
+    private suspend fun delete(images: List<String>): List<String> =
+        withContext(Dispatchers.IO) { images.filterNot(store::delete) }
 
     private fun load(block: suspend () -> Unit) {
         loadJob?.cancel()
         screen = Screen.Loading
-        loadJob = viewModelScope.launch { block() }
+        loadJob = scope.launch { block() }
     }
 
     /** Opens [first]. An unreadable image is marked as failed and the next one is tried. */
@@ -192,15 +179,15 @@ class CropViewModel(application: Application) : AndroidViewModel(application) {
         var item = first
         while (item != null) {
             val failure = try {
-                val image = withContext(Dispatchers.IO) { resolver.loadImage(item.uri) }
+                val image = withContext(Dispatchers.IO) { store.load(item.source) }
                 screen = Screen.Editing(Editor(session, item, image))
                 return
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: OutOfMemoryError) {
-                failed(e, R.string.too_large)
+            } catch (e: ImageTooLargeException) {
+                failed(e, Res.string.too_large)
             } catch (e: Exception) {
-                failed(e, R.string.open_failed)
+                failed(e, Res.string.open_failed)
             }
             item.outcome = failure
             item = session.openItems.firstOrNull()
@@ -213,20 +200,16 @@ class CropViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun readSizeOrNull(uri: Uri) =
+    private fun readSizeOrNull(image: String) =
         try {
-            resolver.readSize(uri)
+            store.readSize(image)
         } catch (e: Exception) {
-            Log.w(TAG, "Could not read the size", e)
+            store.warn("Could not read the size", e)
             null
         }
 
-    private fun failed(cause: Throwable, @StringRes reason: Int): Outcome.Failed {
-        Log.w(TAG, "Could not process the image", cause)
+    private fun failed(cause: Throwable, reason: StringResource): Outcome.Failed {
+        store.warn("Could not process the image", cause)
         return Outcome.Failed(reason)
-    }
-
-    private companion object {
-        const val TAG = "MagCrop"
     }
 }

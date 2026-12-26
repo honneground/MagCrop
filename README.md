@@ -21,7 +21,7 @@ The UI follows Material 3 Expressive, with colours from the wallpaper on Android
 Requires JDK 17 or later and the Android SDK (platform 37.2, build tools 37.0.0). Set the SDK location with `sdk.dir` in `local.properties`.
 
 - `./gradlew :app:assembleRelease`: builds `app/build/outputs/apk/release/app-release.apk`, signed with this machine's debug key.
-- `./gradlew :core:test`: runs the edge detection tests and accuracy statistics.
+- `./gradlew :core:jvmTest`: runs the edge detection tests and accuracy statistics.
 - `./gradlew :app:connectedDebugAndroidTest`: tests batch cropping and magnetic dragging on a connected phone or emulator. It installs the debug build first and uninstalls MagCrop afterwards.
 - `./gradlew :verify:run --args="samples/some-folder -v"`: checks the real screenshots in a folder and writes annotated images to `build/verify/`.
 

@@ -1,8 +1,5 @@
-package magcrop.app
+package magcrop.ui
 
-import android.os.Build
-import android.view.HapticFeedbackConstants
-import android.view.View
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -10,7 +7,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,8 +38,7 @@ import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -60,6 +55,8 @@ import magcrop.core.EdgeSnapper
 import magcrop.core.ImageSize
 import magcrop.core.get
 import magcrop.core.spanAlong
+import magcrop.ui.resources.*
+import org.jetbrains.compose.resources.stringResource
 
 private val TouchRadius = 28.dp
 private val Margin = 32.dp
@@ -116,10 +113,11 @@ private class ActiveDrag(val edges: List<CropEdge>, val touch: Offset, val snapp
 
 @Composable
 fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
-    val view = LocalView.current
+    val tick = rememberTick()
+    val margin = with(LocalDensity.current) { Margin.toPx() }
     val viewport = remember(editor) { Viewport(editor.image.size) }
     var drag by remember(editor) { mutableStateOf<ActiveDrag?>(null) }
-    val description = stringResource(R.string.editor)
+    val description = stringResource(Res.string.editor)
     val scheme = MaterialTheme.colorScheme
     val colors = CanvasColors(scheme.primary, scheme.tertiary, scheme.surface, scheme.scrim.copy(alpha = 0.6f))
     // Snapped edges spring to a thicker line.
@@ -128,7 +126,7 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
     Canvas(
         modifier
             .clipToBounds()
-            .systemGestureExclusion()
+            .excludeSystemGestures()
             .semantics { contentDescription = description }
             .pointerInput(editor) {
                 val radius = TouchRadius.toPx()
@@ -137,7 +135,7 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
                     val down = awaitFirstDown()
                     val edges = edgesNear(viewport.toScreen(editor.state.crop), down.position, radius)
                     val finished = edges.isEmpty() ||
-                        dragEdges(editor, viewport, edges, down, density, view) { drag = it }
+                        dragEdges(editor, viewport, edges, down, density, tick) { drag = it }
                     drag = null
                     if (edges.isEmpty() || !finished) {
                         val moved = transform(viewport, maxScale)
@@ -145,7 +143,7 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            .onSizeChanged { viewport.fit(it.toSize(), Margin.value * view.resources.displayMetrics.density) },
+            .onSizeChanged { viewport.fit(it.toSize(), margin) },
     ) {
         if (viewport.scale == 0f) return@Canvas
         drawTiles(editor.image.tiles, viewport.offset, viewport.scale)
@@ -185,7 +183,7 @@ private suspend fun AwaitPointerEventScope.dragEdges(
     edges: List<CropEdge>,
     down: PointerInputChange,
     density: Float,
-    view: View,
+    tick: () -> Unit,
     onDrag: (ActiveDrag) -> Unit,
 ): Boolean {
     val before = editor.state.crop
@@ -219,7 +217,7 @@ private suspend fun AwaitPointerEventScope.dragEdges(
             editor.state.move(edge, result.position)
             if (result.snapped && editor.state.crop[edge] == result.position) {
                 snapped += edge
-                if (result.justSnapped) view.tick()
+                if (result.justSnapped) tick()
             }
         }
         onDrag(ActiveDrag(edges, change.position, snapped))
@@ -242,12 +240,6 @@ private suspend fun AwaitPointerEventScope.transform(viewport: Viewport, maxScal
         event.changes.forEach { if (it.positionChanged()) it.consume() }
     } while (event.changes.any { it.pressed })
     return moved
-}
-
-private fun View.tick() {
-    performHapticFeedback(
-        if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK,
-    )
 }
 
 private fun DrawScope.drawTiles(tiles: List<Tile>, offset: Offset, scale: Float) {

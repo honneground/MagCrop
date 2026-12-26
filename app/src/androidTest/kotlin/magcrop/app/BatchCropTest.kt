@@ -1,6 +1,5 @@
 package magcrop.app
 
-import android.app.Application
 import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
@@ -13,10 +12,8 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.net.toUri
 import androidx.test.platform.app.InstrumentationRegistry
-import magcrop.core.CropEdge
-import magcrop.core.CropRect
-import org.junit.After
 import java.io.ByteArrayOutputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,13 +21,24 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.MainScope
+import magcrop.core.CropEdge
+import magcrop.core.CropRect
+import magcrop.ui.CropController
+import magcrop.ui.Editor
+import magcrop.ui.Outcome
+import magcrop.ui.Screen
+import magcrop.ui.Session
+import magcrop.ui.resources.Res
+import magcrop.ui.resources.open_failed
+import org.junit.After
 
 /** Runs the complete batch flow on a device and deletes all test images afterwards. */
 class BatchCropTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val resolver = instrumentation.targetContext.contentResolver
     private val created = ArrayList<Uri>()
-    private val model = onMain { CropViewModel(instrumentation.targetContext.applicationContext as Application) }
+    private val model = onMain { CropController(GalleryStore(resolver), MainScope()) }
 
     @After
     fun cleanUp() {
@@ -39,7 +47,7 @@ class BatchCropTest {
             is Screen.Editing -> screen.editor.session
             else -> null
         }
-        (session?.savedResults.orEmpty() + created).forEach { resolver.delete(it, null, null) }
+        (session?.results.orEmpty() + created).forEach { resolver.delete(it, null, null) }
     }
 
     @Test
@@ -50,7 +58,7 @@ class BatchCropTest {
         val session = export()
 
         assertEquals(4, session.savedResults.size)
-        images.zip(session.savedResults).forEach { (source, result) ->
+        images.zip(session.results).forEach { (source, result) ->
             val expected = Bitmap.createBitmap(decode(source), 30, 100, 240, 400)
             assertTrue(expected.sameAs(decode(result)), "The crop of $source does not match the original")
         }
@@ -69,7 +77,7 @@ class BatchCropTest {
         crop(0, 50, 300, 850)
         export()
         assertEquals(listOf(4), session.openItems.map { it.index })
-        assertEquals(listOf(400, 800, 400, 800), session.savedResults.map { decode(it).height })
+        assertEquals(listOf(400, 800, 400, 800), session.results.map { decode(it).height })
     }
 
     @Test
@@ -82,7 +90,7 @@ class BatchCropTest {
         assertEquals(CropRect(0, 0, 300, 900), awaitEditor().state.crop, "Another size should start from the full image")
         crop(0, 200, 300, 800)
         val session = export()
-        assertEquals(listOf(400, 600, 400), session.savedResults.map { decode(it).height }, "Both sizes were decided, so both should be cropped")
+        assertEquals(listOf(400, 600, 400), session.results.map { decode(it).height }, "Both sizes were decided, so both should be cropped")
     }
 
     @Test
@@ -96,7 +104,7 @@ class BatchCropTest {
         created -= vanished
         val session = export()
         assertEquals(listOf(false, true, false, true), session.items.map { it.outcome is Outcome.Saved })
-        listOf(0, 2).forEach { assertEquals(R.string.open_failed, assertIs<Outcome.Failed>(session.items[it].outcome).reason) }
+        listOf(0, 2).forEach { assertEquals(Res.string.open_failed, assertIs<Outcome.Failed>(session.items[it].outcome).reason) }
     }
 
     @Test
@@ -110,7 +118,7 @@ class BatchCropTest {
         val saved = session.savedResults.size
         assertTrue(saved in 2..11, "$saved images were kept after cancelling")
         assertEquals(12 - saved, session.items.count { it.outcome == null })
-        session.savedResults.forEach { assertEquals(2200, decode(it).height) }
+        session.results.forEach { assertEquals(2200, decode(it).height) }
 
         onMain { model.continueRest() }
         assertEquals(CropRect(0, 100, 1080, 2300), awaitEditor().state.crop)
@@ -121,7 +129,7 @@ class BatchCropTest {
     fun deletingResultsReturnsToTheSameRectangle() {
         open(List(3) { image(300, 600, seed = it) })
         crop(0, 100, 300, 500)
-        val results = export().savedResults
+        val results = export().results
         resolver.delete(results[1], null, null) // The user already deleted one in the gallery.
         onMain { model.deleteAndRedo() }
         val editor = awaitEditor()
@@ -134,7 +142,7 @@ class BatchCropTest {
     fun manyImagesWithTheSameNameAllGetSaved() {
         open(List(45) { image(100, 200, seed = it, folder = "same$it") })
         crop(0, 50, 100, 150)
-        val names = export().savedResults.map { uri ->
+        val names = export().results.map { uri ->
             resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)!!.use { it.moveToFirst(); it.getString(0) }
         }
         assertEquals(listOf("image_crop.png") + (1..44).map { "image_crop ($it).png" }, names)
@@ -161,7 +169,7 @@ class BatchCropTest {
                 .putParcelableArrayListExtra(Intent.EXTRA_STREAM, images)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
-        val button = context.resources.getQuantityString(R.plurals.crop_all, 3, 3)
+        val button = "Crop all 3 images"
         await("\"$button\" to appear", onMainThread = false) {
             instrumentation.uiAutomation.rootInActiveWindow?.shows(button) == true
         }
@@ -170,6 +178,8 @@ class BatchCropTest {
     /** The built-in search by text does not support Compose. */
     private fun AccessibilityNodeInfo.shows(label: String): Boolean =
         text?.toString() == label || (0 until childCount).any { getChild(it)?.shows(label) == true }
+
+    private val Session.results get() = savedResults.map(String::toUri)
 
     private fun <T> onMain(block: () -> T): T {
         var result: Result<T>? = null
@@ -186,7 +196,7 @@ class BatchCropTest {
     }
 
     private fun open(images: List<Uri>) {
-        onMain { model.open(images) }
+        onMain { model.open(images.map(Uri::toString)) }
         awaitEditor()
     }
 

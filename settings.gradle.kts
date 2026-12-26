@@ -15,4 +15,4 @@ dependencyResolutionManagement {
     }
 }
 
-include(":core", ":verify", ":app")
+include(":core", ":verify", ":ui", ":app")

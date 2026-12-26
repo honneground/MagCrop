@@ -24,7 +24,7 @@ public data class SnapTarget(val position: Int, val pull: Float)
  * Only pixels in the queried range are measured. Nothing is precomputed, so long screenshots need no extra memory.
  * Recent measurements are cached, so an instance must not be used by several threads at once.
  */
-public class EdgeDetector(private val image: PixelImage) {
+public class EdgeDetector(internal val image: PixelImage) {
 
     /** Whether the image had lossy compression. If so, weak boundaries beside strong ones are mostly ripples. */
     internal val compressed: Boolean = looksCompressed(image)
