@@ -5,7 +5,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import magcrop.core.CropQuad
 import magcrop.core.CropRect
 import magcrop.core.CropShape
@@ -30,7 +29,7 @@ class SavedCrops(private val file: TextFile, private val scope: CoroutineScope, 
     init {
         scope.launch {
             try {
-                val saved = lock.withLock { withContext(background) { file.read() } }.orEmpty().lines().mapNotNull(::parse)
+                val saved = lock.withLock { inBackground { file.read() } }.orEmpty().lines().mapNotNull(::parse)
                 crops += saved.filter { it !in crops }
             } catch (e: Exception) {
                 onError(e)
@@ -57,7 +56,7 @@ class SavedCrops(private val file: TextFile, private val scope: CoroutineScope, 
                 // Takes the list when it is this job's turn, so the last write always has the latest state.
                 lock.withLock {
                     val text = crops.joinToString("\n", transform = ::format)
-                    withContext(background) { file.write(text) }
+                    inBackground { file.write(text) }
                 }
             } catch (e: Exception) {
                 onError(e)

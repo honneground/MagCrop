@@ -82,7 +82,11 @@ import org.jetbrains.compose.resources.stringResource
 
 private val TouchRadius = 24.dp
 private val Margin = 32.dp
-private val LoupeSize = 112.dp
+
+/** The loupe takes this share of the shorter side of the canvas, so it grows with the window. */
+private const val LOUPE_SHARE = 0.29f
+private val SmallestLoupe = 112.dp
+private val LargestLoupe = 320.dp
 private val LoupeCorner = 28.dp
 
 /** The loupe enlarges this many times, so its surroundings stay recognisable. */
@@ -546,7 +550,7 @@ private fun DrawScope.drawSide(corners: List<Offset>, side: Int, color: Color, w
 
 /** The loupe shows the corner, the middle of the edge or the part next to the finger, in the top corner opposite the finger so it stays visible. */
 private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: ActiveDrag, mode: LoupeMode, colors: CanvasColors) {
-    val length = LoupeSize.toPx()
+    val length = (size.minDimension * LOUPE_SHARE).coerceIn(SmallestLoupe.toPx(), LargestLoupe.toPx())
     val gap = 12.dp.toPx()
     val left = if (drag.touch.x < size.width / 2) size.width - length - gap else gap
     val box = Rect(Offset(left, gap), Size(length, length))

@@ -54,13 +54,18 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
     // Keep clear of the actions, which are below the image on narrow windows and beside it on wide ones.
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.toSize().toDpSize() }
     val snackbarSpace = if (fitsSideBySide(window.width, window.height)) 16.dp else 176.dp
+    // Texts take a moment to load the first time, so these are ready before they are needed.
+    val openingImage = stringResource(Res.string.opening_image)
+    val openingImages = stringResource(Res.string.opening_images)
     Scaffold(snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = snackbarSpace)) }) { insets ->
         val inner = Modifier.padding(insets)
         val screen = model.screen
-        Entrance(screen::class) {
+        // Shown at once, because there may be no time to draw an entrance before the work starts.
+        if (screen is Screen.Loading) LoadingScreen(if (screen.count == 1) openingImage else openingImages, inner)
+        else Entrance(screen::class) {
             when (screen) {
                 Screen.Start -> StartScreen(onPick, hint, inner)
-                Screen.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { ContainedLoadingIndicator(Modifier.size(96.dp)) }
+                is Screen.Loading -> Unit
                 is Screen.Editing -> EditorScreen(screen.editor, model.settings, model.saved, model.saving, model::back, model::select, model::export, inner)
                 is Screen.Exporting -> ExportingScreen(screen, model::cancelExport, inner)
                 is Screen.Finished -> FinishedScreen(screen.session, model::review, model::continueRest, model::deleteAndRedo, model::back, if (model.downloads) model::downloadResults else null, inner)
@@ -70,7 +75,7 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
 }
 
 /**
- * Springs a new screen into place.
+ * Springs a new screen into place. It is visible from the first frame, because the next one can take a while.
  *
  * The previous screen is not animated out, so its image is released immediately.
  */
@@ -81,11 +86,18 @@ private fun Entrance(target: Any, content: @Composable () -> Unit) = key(target)
     LaunchedEffect(Unit) { progress.animateTo(1f, spec) }
     Box(
         Modifier.fillMaxSize().graphicsLayer {
-            alpha = progress.value.coerceIn(0f, 1f)
             scaleX = 0.94f + 0.06f * progress.value
             scaleY = scaleX
         },
     ) { content() }
+}
+
+@Composable
+private fun LoadingScreen(text: String, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize(), Arrangement.spacedBy(24.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        ContainedLoadingIndicator(Modifier.size(96.dp))
+        Text(text, style = MaterialTheme.typography.titleLargeEmphasized)
+    }
 }
 
 @Composable

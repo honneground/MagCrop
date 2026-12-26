@@ -11,7 +11,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import kotlinx.coroutines.withContext
 
 val LocalImageStore = staticCompositionLocalOf<ImageStore> { error("No image store") }
 
@@ -20,7 +19,7 @@ val LocalImageStore = staticCompositionLocalOf<ImageStore> { error("No image sto
 fun Thumbnail(source: String, description: String, modifier: Modifier = Modifier) {
     val store = LocalImageStore.current
     val image by produceState<ImageBitmap?>(null, source) {
-        value = withContext(background) { store.thumbnail(source) }
+        value = inBackground { store.thumbnail(source) }
     }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         image?.let { Image(it, description, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }

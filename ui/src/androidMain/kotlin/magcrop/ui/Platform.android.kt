@@ -12,10 +12,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-internal actual val background: CoroutineDispatcher = Dispatchers.IO
+internal actual suspend fun <T> inBackground(block: suspend CoroutineScope.() -> T): T = withContext(Dispatchers.IO, block)
 
 @Composable
 actual fun systemColorScheme(dark: Boolean): ColorScheme? {

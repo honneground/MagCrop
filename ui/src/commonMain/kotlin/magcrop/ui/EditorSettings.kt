@@ -7,7 +7,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import magcrop.core.SnapLevel
 
 /** What the loupe shows while an edge is dragged. */
@@ -35,7 +34,7 @@ class EditorSettings(private val file: TextFile? = null, private val scope: Coro
     init {
         if (file != null) scope?.launch {
             try {
-                val read = lock.withLock { withContext(background) { file.read() } }
+                val read = lock.withLock { inBackground { file.read() } }
                 if (read != null && !changed) values = parseSettings(read)
             } catch (e: Exception) {
                 onError(e)
@@ -51,7 +50,7 @@ class EditorSettings(private val file: TextFile? = null, private val scope: Coro
                 // Takes the values when it is this job's turn, so the last write always has the latest state.
                 lock.withLock {
                     val text = values.run { "${snap.name} ${loupe.name} $corners" }
-                    withContext(background) { file.write(text) }
+                    inBackground { file.write(text) }
                 }
             } catch (e: Exception) {
                 onError(e)

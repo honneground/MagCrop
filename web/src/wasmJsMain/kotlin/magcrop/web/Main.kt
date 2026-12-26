@@ -28,10 +28,14 @@ fun main() = ComposeViewport(document.getElementById("app")!!) {
     val controller = remember { CropController(store, StoredText("magcrop.saved-crops"), StoredText("magcrop.settings"), scope) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        onFiles { files ->
-            // A running batch still needs its images. The controller tells the user to wait.
-            val names = if (controller.screen is Screen.Exporting) List(files.length) { "" } else store.replaceSources(files)
-            controller.open(names)
+        onFiles(controller::prepare) { files ->
+            when (controller.screen) {
+                is Screen.Loading -> controller.open(store.replaceSources(files))
+                // A running batch still needs its images. The controller tells the user to wait.
+                is Screen.Exporting -> controller.open(List(files.length) { "" })
+                // The user went back while the files were read.
+                else -> Unit
+            }
         }
         onBack {
             (controller.screen != Screen.Start).also { if (it) controller.back() }

@@ -2,15 +2,18 @@
 "use strict";
 
 const magcrop = (() => {
+    let announce = null;
     let receive = null;
     let collected = [];
 
     async function open(files) {
         const images = [...files].filter((file) => file.type.startsWith("image/"));
         if (!receive || images.length === 0) return;
+        announce(images.length);
         const read = await Promise.all(images.map(async (file) => ({
             name: file.name,
-            data: new Int8Array(await file.arrayBuffer()),
+            // The app reports an empty file as unreadable.
+            data: new Int8Array(await file.arrayBuffer().catch(() => 0)),
         })));
         receive(read);
     }
@@ -88,7 +91,7 @@ const magcrop = (() => {
     }
 
     return {
-        onFiles(action) { receive = action; },
+        onFiles(start, action) { announce = start; receive = action; },
         pick() { input.click(); },
         add(name, data) { collected.push({ name, data: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }); },
         save() {

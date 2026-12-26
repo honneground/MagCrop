@@ -135,11 +135,12 @@ private fun Bitmap.toTiles(): List<Tile> {
 }
 
 private fun Bitmap.toDetector(): EdgeDetector {
-    val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL, ColorSpace.sRGB)
-    val bytes = readPixels(info, width * 4, 0, 0) ?: error("Cannot read the pixels")
-    val pixels = IntArray(width * height) { i ->
-        val at = i * 4
-        (bytes[at].toInt() and 0xFF) or (bytes[at + 1].toInt() and 0xFF shl 8) or (bytes[at + 2].toInt() and 0xFF shl 16) or (bytes[at + 3].toInt() shl 24)
+    val argb = Bitmap().apply { allocPixels(ImageInfo(this@toDetector.width, this@toDetector.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL, ColorSpace.sRGB)) }
+    return argb.use {
+        check(Image.makeFromBitmap(this).use { image -> image.readPixels(it, 0, 0) }) { "Cannot read the pixels" }
+        EdgeDetector(PixelImage(width, height, it.readInts()))
     }
-    return EdgeDetector(PixelImage(width, height, pixels))
 }
+
+/** The pixels of a bitmap with 32 bits per pixel. */
+internal expect fun Bitmap.readInts(): IntArray

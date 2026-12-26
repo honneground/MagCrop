@@ -8,7 +8,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -22,7 +21,7 @@ class Notice(val text: StringResource, val result: String? = null, val count: In
 
 sealed interface Screen {
     data object Start : Screen
-    data object Loading : Screen
+    data class Loading(val count: Int) : Screen
     class Editing(val editor: Editor) : Screen
     data class Exporting(val done: Int, val total: Int, val cancelling: Boolean = false) : Screen
     class Finished(val session: Session) : Screen
@@ -43,6 +42,13 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
     private var session: Session? = null
     private var loadJob: Job? = null
 
+    /** Shows that [count] images are on their way, if getting them takes a while. [open] has to follow. */
+    fun prepare(count: Int) {
+        if (screen is Screen.Exporting) return
+        loadJob?.cancel()
+        screen = Screen.Loading(count)
+    }
+
     fun open(images: List<String>) {
         if (images.isEmpty()) return
         if (screen is Screen.Exporting) {
@@ -50,8 +56,8 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
             return
         }
         session = null
-        load {
-            val items = withContext(background) {
+        load(images.size) {
+            val items = inBackground {
                 images.distinct().mapIndexed { index, image ->
                     ensureActive()
                     BatchItem(index, image, readSizeOrNull(image))
@@ -77,7 +83,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         val saved = item.outcome as? Outcome.Saved ?: return
         load {
             try {
-                val image = withContext(background) { store.load(item.source) }
+                val image = inBackground { store.load(item.source) }
                 screen = Screen.Editing(Editor(current, item, image, saved))
             } catch (e: CancellationException) {
                 throw e
@@ -167,8 +173,6 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
                 if (progress.cancelling) break
                 item.outcome = exportOne(item, crop!!, if (session.snapEach) session.stateFor(item.size!!).memory else null)
                 screen = (screen as Screen.Exporting).let { it.copy(done = it.done + 1) }
-                // Without a second thread, this is the only chance to draw the progress.
-                if (store.downloads) delay(1)
             }
             screen = Screen.Finished(session)
         }
@@ -180,7 +184,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         screen = progress.copy(cancelling = true)
     }
 
-    private suspend fun exportOne(item: BatchItem, crop: CropShape, memory: EdgeMemory? = null): Outcome = withContext(background) {
+    private suspend fun exportOne(item: BatchItem, crop: CropShape, memory: EdgeMemory? = null): Outcome = inBackground {
         try {
             store.export(item.source, crop, memory).let { Outcome.Saved(it.result, it.crop, it.unsure.isNotEmpty()) }
         } catch (e: UnreadableImageException) {
@@ -228,11 +232,11 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
 
     /** Returns the files that could not be deleted. */
     private suspend fun delete(images: List<String>): List<String> =
-        withContext(background) { images.filterNot(store::delete) }
+        inBackground { images.filterNot(store::delete) }
 
-    private fun load(block: suspend () -> Unit) {
+    private fun load(count: Int = 1, block: suspend () -> Unit) {
         loadJob?.cancel()
-        screen = Screen.Loading
+        screen = Screen.Loading(count)
         loadJob = scope.launch { block() }
     }
 
@@ -240,8 +244,9 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
     private suspend fun edit(session: Session, first: BatchItem?) {
         var item = first
         while (item != null) {
+            val source = item.source
             val failure = try {
-                val image = withContext(background) { store.load(item.source) }
+                val image = inBackground { store.load(source) }
                 screen = Screen.Editing(Editor(session, item, image))
                 return
             } catch (e: CancellationException) {

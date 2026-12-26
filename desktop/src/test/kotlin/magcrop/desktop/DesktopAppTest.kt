@@ -9,6 +9,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
@@ -196,6 +197,17 @@ class DesktopAppTest {
             onNodeWithContentDescription("Remove saved crop").performClick()
             waitUntil(timeoutMillis = 10_000) { settings.holds("") }
         }
+    }
+
+    @Test
+    fun `images on their way are announced and can be cancelled`() = test { controller ->
+        waitForIdle()
+        runOnUiThread { controller.prepare(1) }
+        onNodeWithText("Opening image…").assertIsDisplayed()
+        runOnUiThread { controller.prepare(2) }
+        onNodeWithText("Opening images…").assertIsDisplayed()
+        runOnUiThread { controller.back() }
+        onNodeWithText("Choose images").assertIsDisplayed()
     }
 
     @Test

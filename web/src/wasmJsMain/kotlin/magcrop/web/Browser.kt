@@ -10,8 +10,8 @@ external interface BrowserFile : JsAny {
     val data: Int8Array
 }
 
-/** Calls [action] whenever the user adds images in any way. */
-fun onFiles(action: (JsArray<BrowserFile>) -> Unit): Unit = js("magcrop.onFiles(action)")
+/** Whenever the user adds images in any way, calls [start] with their number and then [action] once they have been read. */
+fun onFiles(start: (Int) -> Unit, action: (JsArray<BrowserFile>) -> Unit): Unit = js("magcrop.onFiles(start, action)")
 
 fun pickFiles(): Unit = js("magcrop.pick()")
 

@@ -3,10 +3,11 @@ package magcrop.ui
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-internal actual val background: CoroutineDispatcher = Dispatchers.IO
+internal actual suspend fun <T> inBackground(block: suspend CoroutineScope.() -> T): T = withContext(Dispatchers.IO, block)
 
 @Composable
 actual fun systemColorScheme(dark: Boolean): ColorScheme? = null
