@@ -140,6 +140,13 @@ public class EdgeDetector(internal val image: PixelImage) {
             .minByOrNull { abs(it.position - raw) / it.pull }
     }
 
+    /** The parts of a boundary line where the colour clearly changes, along the whole image. */
+    internal fun runs(axis: Axis, position: Int): List<IntRange> {
+        val runs = ArrayList<IntRange>()
+        measure(axis, position, 0, if (axis == Axis.VERTICAL) image.height else image.width) { start, end -> runs += start until end }
+        return runs
+    }
+
     private class Line(val score: Float, val strength: Float)
 
     /**
@@ -147,9 +154,9 @@ public class EdgeDetector(internal val image: PixelImage) {
      *
      * Averages blocks of [BLOCK] pixels first to cancel compression noise, which keeps faint boundaries visible.
      * Most pixels in a block must change in the same direction, and blocks must agree over a long enough run.
-     * That rules out broken text strokes and the random directions of photo texture.
+     * That rules out broken text strokes and the random directions of photo texture. Reports every such run to [onRun].
      */
-    private fun measure(axis: Axis, position: Int, spanStart: Int, spanEnd: Int): Line {
+    private inline fun measure(axis: Axis, position: Int, spanStart: Int, spanEnd: Int, onRun: (Int, Int) -> Unit = { _, _ -> }): Line {
         val spanLength = spanEnd - spanStart
         val minRun = min(MIN_RUN, max(1, spanLength / 2))
         var total = 0f
@@ -162,14 +169,6 @@ public class EdgeDetector(internal val image: PixelImage) {
         var meanR = 0f
         var meanG = 0f
         var meanB = 0f
-
-        fun closeRun() {
-            if (runStart >= 0 && lastHit - runStart >= minRun) {
-                total += runScore
-                strength += runStrength
-            }
-            runStart = -1
-        }
 
         val pixels = image.argb
         val step = if (axis == Axis.VERTICAL) 1 else image.width
@@ -195,7 +194,14 @@ public class EdgeDetector(internal val image: PixelImage) {
             }
             val change = max(abs(sumR), max(abs(sumG), abs(sumB))).toFloat() / size
             if (change >= MIN_CHANGE && isConsistent(position * step + start * stride, step, stride, size, sumR, sumG, sumB)) {
-                if (runStart >= 0 && (start - lastHit > BLOCK || sumR * meanR + sumG * meanG + sumB * meanB <= 0f)) closeRun()
+                if (runStart >= 0 && (start - lastHit > BLOCK || sumR * meanR + sumG * meanG + sumB * meanB <= 0f)) {
+                    if (runStart >= 0 && lastHit - runStart >= minRun) {
+                        total += runScore
+                        strength += runStrength
+                        onRun(runStart, lastHit)
+                    }
+                    runStart = -1
+                }
                 if (runStart < 0) {
                     runStart = start
                     runScore = 0f
@@ -214,7 +220,11 @@ public class EdgeDetector(internal val image: PixelImage) {
             }
             start = end
         }
-        closeRun()
+        if (runStart >= 0 && lastHit - runStart >= minRun) {
+            total += runScore
+            strength += runStrength
+            onRun(runStart, lastHit)
+        }
         return Line(total / spanLength, strength / spanLength)
     }
 

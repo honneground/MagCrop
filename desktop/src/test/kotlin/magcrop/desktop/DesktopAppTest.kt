@@ -6,15 +6,16 @@ import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
@@ -34,7 +35,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
 import magcrop.core.CropEdge
+import magcrop.core.CropQuad
 import magcrop.core.CropRect
+import magcrop.core.ImageSize
 import magcrop.ui.CropController
 import magcrop.ui.Editor
 import magcrop.ui.Screen
@@ -44,6 +47,7 @@ class DesktopAppTest {
     private val folder: File = Files.createTempDirectory("magcrop-test").toFile()
     private val results = File(folder, "results")
     private val store = FileStore(results)
+    private val settings = SettingsFile(File(folder, "settings/saved.txt"))
 
     @AfterTest
     fun cleanUp() {
@@ -66,7 +70,7 @@ class DesktopAppTest {
 
     private fun test(width: Int = 1100, height: Int = 760, block: DesktopComposeUiTest.(CropController) -> Unit) =
         runDesktopComposeUiTest(width, height) {
-            val controller = CropController(store, CoroutineScope(Dispatchers.Swing))
+            val controller = CropController(store, settings, CoroutineScope(Dispatchers.Swing))
             setContent { MagCrop(controller, store) {} }
             block(controller)
         }
@@ -97,13 +101,23 @@ class DesktopAppTest {
         waitForIdle()
     }
 
+    /** Clicks an image position while the whole image is visible. */
+    private fun DesktopComposeUiTest.tap(editor: Editor, at: Offset) {
+        canvas().performMouseInput {
+            val margin = 32 * density
+            val image = editor.image.size
+            val scale = min((width - 2 * margin) / image.width, (height - 2 * margin) / image.height)
+            click(Offset((width - image.width * scale) / 2, (height - image.height * scale) / 2) + at * scale)
+        }
+    }
+
     private fun DesktopComposeUiTest.canvas() = onNode(hasContentDescription("Crop canvas", substring = true))
 
     /** Saves the window content for a look by eye when a folder is given. */
     private fun DesktopComposeUiTest.picture(name: String) {
         val target = System.getProperty("magcrop.pictures") ?: return
         waitForIdle()
-        ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File(target, "$name.png"))
+        ImageIO.write(captureToImage().toAwtImage(), "png", File(target, "$name.png"))
     }
 
     @Test
@@ -119,6 +133,72 @@ class DesktopAppTest {
         assertEquals(setOf("a_crop.png", "b_crop.png", "c_crop.png"), results.list()!!.toSet())
         assertTrue(results.listFiles()!!.all { ImageIO.read(it).height == 790 })
         picture("results")
+    }
+
+    @Test
+    fun `a click selects the area and another one steps outwards`() {
+        val path = page("a.png")
+        val file = File(path)
+        val image = ImageIO.read(file)
+        image.createGraphics().apply {
+            color = Color(0x3070C0)
+            fillRect(80, 300, 440, 300)
+            dispose()
+        }
+        ImageIO.write(image, "png", file)
+        test { controller ->
+            val editor = edit(controller, path)
+            val picture = CropRect(80, 300, 520, 600)
+            val page = CropRect(0, 120, 600, 910)
+            val pageAndBar = CropRect(0, 0, 600, 910)
+            for (expected in listOf(picture, page, pageAndBar, picture)) {
+                tap(editor, Offset(300f, 450f))
+                try {
+                    waitUntil(timeoutMillis = 5_000) { editor.state.crop == expected }
+                } catch (e: ComposeTimeoutException) {
+                    throw AssertionError("Selected ${editor.state.crop} instead of $expected", e)
+                }
+            }
+            runOnUiThread { editor.state.undo() }
+            assertEquals(pageAndBar, editor.state.crop)
+        }
+    }
+
+    @Test
+    fun `crops can be saved, used again after a restart and removed`() {
+        val path = page("a.png")
+        val crop = CropRect(0, 120, 600, 910)
+        test { controller ->
+            val editor = edit(controller, path)
+            onNodeWithContentDescription("Saved crops").performClick()
+            onNodeWithText("Save this crop").assertIsNotEnabled()
+            runOnUiThread { editor.state.apply(crop) }
+            onNodeWithText("Save this crop").performClick()
+            waitUntil(timeoutMillis = 10_000) { settings.read() == "600 1000 0 120 600 910" }
+        }
+        test { controller ->
+            val editor = edit(controller, path)
+            onNodeWithContentDescription("Saved crops").performClick()
+            picture("saved")
+            onNodeWithText("600 × 790").performClick()
+            waitForIdle()
+            assertEquals(crop, editor.state.crop)
+            onNodeWithContentDescription("Saved crops").performClick()
+            onNodeWithContentDescription("Remove saved crop").performClick()
+            waitUntil(timeoutMillis = 10_000) { settings.read() == "" }
+        }
+    }
+
+    @Test
+    fun `damaged saved crops are ignored`() {
+        settings.write("nonsense\n600 1000 0 120 600 910\n600 1000 0 120 9999 910\n600 1000 50 5 20 9\n1 2 3\n600 1000 0 0 600 10 590 900 5.5 880")
+        test { controller ->
+            waitForIdle()
+            val size = ImageSize(600, 1000)
+            waitUntil(timeoutMillis = 10_000) { controller.saved.forSize(size).size == 2 }
+            assertIs<CropQuad>(controller.saved.forSize(size)[1].shape)
+            assertTrue(controller.saved.forSize(ImageSize(600, 999)).isEmpty())
+        }
     }
 
     @Test

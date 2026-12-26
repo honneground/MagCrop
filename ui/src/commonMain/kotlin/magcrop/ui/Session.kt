@@ -4,12 +4,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import magcrop.core.AreaFinder
 import magcrop.core.CropEdge
 import magcrop.core.CropQuad
 import magcrop.core.CropRect
 import magcrop.core.CropShape
 import magcrop.core.EdgeMemory
 import magcrop.core.ImageSize
+import magcrop.core.Point
 import magcrop.core.get
 import magcrop.core.moved
 import magcrop.core.planBatch
@@ -67,6 +71,15 @@ class CropState(private val size: ImageSize, initial: CropShape? = null) {
         val before = shape
         if (before is CropRect) upright = before
         shape = if (free) crop.toQuad() else upright
+        selected = null
+        commit(before)
+    }
+
+    /** Replaces the whole crop, for example with a saved one. */
+    fun apply(next: CropShape) {
+        val before = shape
+        if (before is CropRect) upright = before
+        shape = next
         selected = null
         commit(before)
     }
@@ -135,6 +148,22 @@ class Session(val items: List<BatchItem>) {
 class Editor(val session: Session, val item: BatchItem, val image: LoadedImage, val reviewing: Outcome.Saved? = null) {
     val state = if (reviewing != null) CropState(image.size, reviewing.crop) else session.stateFor(image.size)
     val isBatch get() = session.isBatch && reviewing == null
+    private val areas by lazy { AreaFinder(image.detector) }
+    private var lastArea: CropRect? = null
+
+    /**
+     * Selects the area around [point]. Doing this again inside it selects the next larger one, and the smallest
+     * one again after the largest. Returns false if there is no area.
+     */
+    suspend fun selectArea(point: Point): Boolean {
+        val current = (state.shape as? CropRect)?.takeIf { it == lastArea && it.contains(point) }
+        val found = withContext(Dispatchers.Default) { current?.let { areas.find(point, beyond = it) } ?: areas.find(point) } ?: return false
+        lastArea = found
+        state.apply(found)
+        return true
+    }
+
+    private fun CropRect.contains(point: Point) = point.x >= left && point.x < right && point.y >= top && point.y < bottom
 
     /** Call before the image is released, so other images can snap to the same boundaries. */
     fun remember() {

@@ -73,6 +73,7 @@ private const val MAX_TILT = 45f
 @Composable
 fun EditorScreen(
     editor: Editor,
+    saved: SavedCrops,
     saving: Boolean,
     onClose: () -> Unit,
     onSelect: (BatchItem) -> Unit,
@@ -92,14 +93,14 @@ fun EditorScreen(
             Row {
                 canvas(Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp, top = 8.dp, bottom = 16.dp))
                 Column(Modifier.width(SidePaneWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    EditorBar(editor, onClose)
+                    EditorBar(editor, saved, onClose)
                     if (editor.isBatch) BatchGrid(editor, plan, onSelect, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
                     EditorActions(editor, plan, saving, onExport)
                 }
             }
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                EditorBar(editor, onClose)
+                EditorBar(editor, saved, onClose)
                 canvas(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
                 if (editor.isBatch) BatchStrip(editor, plan, onSelect)
                 EditorActions(editor, plan, saving, onExport)
@@ -109,7 +110,7 @@ fun EditorScreen(
 }
 
 @Composable
-private fun EditorBar(editor: Editor, onClose: () -> Unit) {
+private fun EditorBar(editor: Editor, saved: SavedCrops, onClose: () -> Unit) {
     val (width, height) = editor.state.shape.outputSize
     TopAppBar(
         title = {
@@ -125,6 +126,7 @@ private fun EditorBar(editor: Editor, onClose: () -> Unit) {
             }
         },
         actions = {
+            SavedCropsMenu(editor, saved)
             FilledTonalIconButton(editor.state::undo, IconButtonDefaults.shapes(), enabled = editor.state.canUndo) {
                 Icon(painterResource(Res.drawable.ic_undo), stringResource(Res.string.undo))
             }

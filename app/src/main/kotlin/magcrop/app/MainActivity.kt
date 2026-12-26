@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.AtomicFile
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,20 +16,32 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.IntentCompat
+import androidx.core.util.readText
+import androidx.core.util.writeText
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.File
 import magcrop.ui.App
 import magcrop.ui.CropController
 import magcrop.ui.LocalImageStore
 import magcrop.ui.MagCropTheme
 import magcrop.ui.Screen
+import magcrop.ui.TextFile
 import magcrop.ui.resources.Res
 import magcrop.ui.resources.share_hint
+
+/** Replaces the file as a whole, so a crash cannot leave half of it. */
+class PrivateFile(file: File) : TextFile {
+    private val file = AtomicFile(file)
+
+    override fun read(): String? = if (file.baseFile.exists()) file.readText() else null
+    override fun write(text: String) = file.writeText(text)
+}
 
 /** Keeps the app's state while the activity is recreated, for example after rotating the screen. */
 class CropViewModel(application: Application) : AndroidViewModel(application) {
     val store = GalleryStore(application.contentResolver)
-    val controller = CropController(store, viewModelScope)
+    val controller = CropController(store, PrivateFile(File(application.filesDir, "saved-crops.txt")), viewModelScope)
 }
 
 class MainActivity : ComponentActivity() {

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -49,6 +50,8 @@ import androidx.compose.ui.unit.toSize
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.CropQuad
@@ -142,6 +145,9 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
     // Snapped edges spring to a thicker line.
     val pull by animateFloatAsState(if (drag?.snapped.isNullOrEmpty()) 0f else 1f, MaterialTheme.motionScheme.fastSpatialSpec())
 
+    val scope = rememberCoroutineScope()
+    var selecting: Job? by remember(editor) { mutableStateOf(null) }
+
     Canvas(
         modifier
             .clipToBounds()
@@ -152,6 +158,7 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
                 val maxScale = 24.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    selecting?.cancel()
                     val frame = viewport.toScreen(editor.state.shape)
                     val quad = editor.state.quad
                     val grab = if (quad != null) grabQuad(editor, quad, frame, down.position, radius) else grabEdges(editor, frame, down.position, radius)
@@ -159,7 +166,11 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
                     drag = null
                     if (!finished) {
                         val moved = transform(viewport, maxScale)
-                        if (!moved && grab == null) editor.state.selected = null
+                        if (!moved && grab == null) {
+                            editor.state.selected = null
+                            val point = viewport.toImage(down.position)
+                            if (editor.state.quad == null) selecting = scope.launch { if (editor.selectArea(Point(point.x, point.y))) tick() }
+                        }
                     }
                 }
             }

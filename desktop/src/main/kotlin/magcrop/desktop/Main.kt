@@ -51,7 +51,7 @@ private val extensions = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif")
 fun main(args: Array<String>) = application {
     val scope = rememberCoroutineScope()
     val store = remember { FileStore(File(picturesFolder(), "MagCrop")) }
-    val controller = remember { CropController(store, scope) }
+    val controller = remember { CropController(store, SettingsFile(File(settingsFolder(), "saved-crops.txt")), scope) }
     LaunchedEffect(Unit) { controller.open(args.map(::File)) }
     Window(
         onCloseRequest = ::exitApplication,
@@ -122,6 +122,17 @@ internal fun onKey(event: KeyEvent, controller: CropController, onPick: () -> Un
         else -> return false
     }
     return true
+}
+
+/** The usual place for app data on each system. */
+private fun settingsFolder(): File {
+    val home = System.getProperty("user.home")
+    val system = System.getProperty("os.name")
+    return when {
+        system.startsWith("Windows") -> File(System.getenv("APPDATA") ?: "$home/AppData/Roaming", "MagCrop")
+        system.startsWith("Mac") -> File(home, "Library/Application Support/MagCrop")
+        else -> File(System.getenv("XDG_CONFIG_HOME")?.ifEmpty { null } ?: "$home/.config", "magcrop")
+    }
 }
 
 /** On Windows the folder may have been moved, for example into OneDrive. */

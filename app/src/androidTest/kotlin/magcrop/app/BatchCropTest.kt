@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.net.toUri
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,6 +32,7 @@ import magcrop.core.Point
 import magcrop.ui.CropController
 import magcrop.ui.Editor
 import magcrop.ui.Outcome
+import magcrop.ui.SavedCrop
 import magcrop.ui.Screen
 import magcrop.ui.Session
 import magcrop.ui.resources.Res
@@ -42,10 +44,12 @@ class BatchCropTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val resolver = instrumentation.targetContext.contentResolver
     private val created = ArrayList<Uri>()
-    private val model = onMain { CropController(GalleryStore(resolver), MainScope()) }
+    private val settings = File(instrumentation.targetContext.cacheDir, "saved-crops-test.txt")
+    private val model = onMain { CropController(GalleryStore(resolver), PrivateFile(settings), MainScope()) }
 
     @After
     fun cleanUp() {
+        settings.delete()
         val session = when (val screen = model.screen) {
             is Screen.Finished -> screen.session
             is Screen.Editing -> screen.editor.session
@@ -207,6 +211,15 @@ class BatchCropTest {
         val state = awaitEditor().state
         onMain { state.setFree(true) }
         assertTrue(Bitmap.createBitmap(decode(source), 30, 100, 240, 400).sameAs(decode(export().results.first())))
+    }
+
+    @Test
+    fun savedCropsSurviveARestart() {
+        val crop = SavedCrop(ImageSize(300, 600), CropRect(0, 40, 300, 560))
+        onMain { model.saved.add(crop) }
+        await("the file") { PrivateFile(settings).read() == "300 600 0 40 300 560" }
+        val restarted = onMain { CropController(GalleryStore(resolver), PrivateFile(settings), MainScope()) }
+        await("the saved crop") { restarted.saved.forSize(crop.size) == listOf(crop) }
     }
 
     @Test
