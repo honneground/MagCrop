@@ -110,7 +110,7 @@ class CropQuadTest {
                 val image = photoOf(sheet, n * 10L + contrast, contrast)
                 var quad = CropRect(0, 0, photo.width, photo.height).toQuad()
                 for (corner in 0..3) {
-                    val snapper = QuadSnapper(image, QuadHandle.Corner(corner), quad)
+                    val snapper = QuadSnapper(EdgeDetector(image), QuadHandle.Corner(corner), quad)
                     // Lets go near the real corner, as a finger would.
                     val target = sheet.corners[corner] + Point(if (corner % 2 == 0) 18f else -22f, if (corner < 2) -16f else 20f)
                     val shift = target - quad.corners[corner]
@@ -131,7 +131,7 @@ class CropQuadTest {
         val sheet = quad(300, 210, 1250, 160, 1330, 1010, 230, 960)
         val image = photoOf(sheet, 5, 100)
         val start = quad(330, 330, 1255, 330, 1310, 850, 250, 850)
-        val top = QuadSnapper(image, QuadHandle.Side(0), start)
+        val top = QuadSnapper(EdgeDetector(image), QuadHandle.Side(0), start)
         val result = (1..30).map { top.drag(Point(0f, -145f * it / 30), 4f) }.last()
         assertTrue(result.snapped)
         // Both ends must lie on the upper border of the sheet.
@@ -142,14 +142,73 @@ class CropQuadTest {
         assertEquals(start.corners.drop(2), result.quad.corners.drop(2))
     }
 
+    /** A board that leans by 6 degrees at the top, with writing on it and something in front of its lower right corner. */
+    private val board = quad(300, 150, 1240, 249, 1262, 1010, 300, 1030)
+    private fun boardPhoto(): PixelImage {
+        val picture = photoOf(board, 7, 120)
+        val pixels = picture.argb.copyOf()
+        for (y in 880 until 1200) for (x in 1130 until 1420) pixels[y * picture.width + x] = 0x302020 + (x * 7 + y * 13) % 9
+        return PixelImage(picture.width, picture.height, pixels)
+    }
+
+    private fun Point.distanceToLine(a: Point, b: Point) = abs((b - a) cross (this - a)) / a.distanceTo(b)
+
+    @Test
+    fun `strong sides reach every border of a leaning board from an upright crop`() {
+        val detector = EdgeDetector(boardPhoto())
+        val start = quad(300, 330, 1330, 330, 1330, 980, 300, 980)
+        // Where the middle of each side is let go, roughly on the border.
+        val goals = listOf(Point(815f, 215f), Point(1240f, 655f), Point(815f, 1040f), Point(290f, 655f))
+        for (side in 0..3) {
+            val middle = (start.corners[side] + start.corners[(side + 1) % 4]) * 0.5f
+            val snapper = QuadSnapper(detector, QuadHandle.Side(side), start)
+            val result = (1..30).map { snapper.drag((goals[side] - middle) * (it / 30f), 2f, SnapLevel.STRONG) }.last()
+            assertTrue(result.snapped)
+            for (corner in listOf(side, (side + 1) % 4)) {
+                val distance = result.quad.corners[corner].distanceToLine(board.corners[side], board.corners[(side + 1) % 4])
+                assertTrue(distance < 3f, "Side $side ends $distance pixels away from the border")
+            }
+        }
+    }
+
+    @Test
+    fun `strong corners and sides never rest where nothing is visible`() {
+        val photo = boardPhoto()
+        val detector = EdgeDetector(photo)
+        val borders = CropRect(0, 0, photo.width, photo.height).toQuad().corners.let { c -> c.indices.map { c[it] to c[(it + 1) % 4] } }
+        val visible = borders + detector.lines.map { it.exact.from to it.exact.to }
+        fun Point.isVisible() = visible.count { (a, b) -> distanceToLine(a, b) < 1.5f } > 0
+        val start = quad(300, 330, 1330, 330, 1330, 980, 300, 980)
+        for (index in 0..3) {
+            val side = QuadSnapper(detector, QuadHandle.Side(index), start)
+            val corner = QuadSnapper(detector, QuadHandle.Corner(index), start)
+            for (step in -40..40) {
+                val shift = Point(step * 7f, step * 5f)
+                val moved = side.drag(shift, 2f, SnapLevel.STRONG)
+                assertTrue(moved.snapped && listOf(index, (index + 1) % 4).all { moved.quad.corners[it].isVisible() }, "Side $index rests at ${moved.quad}")
+                val placed = corner.drag(shift, 2f, SnapLevel.STRONG)
+                assertTrue(placed.snapped && placed.quad.corners[index].isVisible(), "Corner $index rests at ${placed.quad.corners[index]}")
+            }
+        }
+    }
+
+    @Test
+    fun `without lines strong sides and corners only reach the image borders`() {
+        val detector = EdgeDetector(PixelImage(400, 300, IntArray(400 * 300) { 0x336699 }))
+        val start = quad(100, 80, 300, 80, 300, 200, 100, 200)
+        val side = QuadSnapper(detector, QuadHandle.Side(0), start).drag(Point(0f, -10f), 2f, SnapLevel.STRONG).quad
+        assertEquals(listOf(Point(100f, 0f), Point(300f, 0f)), side.corners.take(2))
+        assertEquals(Point(400f, 300f), QuadSnapper(detector, QuadHandle.Corner(2), start).drag(Point(9f, 9f), 2f, SnapLevel.STRONG).quad.corners[2])
+    }
+
     @Test
     fun `without lines nothing snaps and the crop stays inside the image`() {
         val blank = PixelImage(400, 300, IntArray(400 * 300) { 0x336699 })
         val start = CropRect(0, 0, 400, 300).toQuad()
-        val corner = QuadSnapper(blank, QuadHandle.Corner(2), start)
+        val corner = QuadSnapper(EdgeDetector(blank), QuadHandle.Corner(2), start)
         assertEquals(QuadDrag(start.withCorner(2, Point(350f, 260f)), snapped = false, justSnapped = false), corner.drag(Point(-50f, -40f), 2f))
         assertEquals(start, corner.drag(Point(80f, 80f), 2f).quad)
-        val side = QuadSnapper(blank, QuadHandle.Side(1), start.withCorner(1, Point(350f, 0f)))
+        val side = QuadSnapper(EdgeDetector(blank), QuadHandle.Side(1), start.withCorner(1, Point(350f, 0f)))
         assertTrue(side.drag(Point(500f, 0f), 2f).quad.fits(ImageSize(400, 300)))
     }
 }

@@ -29,6 +29,14 @@ public class EdgeDetector(internal val image: PixelImage) {
     /** Whether the image had lossy compression. If so, weak boundaries beside strong ones are mostly ripples. */
     internal val compressed: Boolean = looksCompressed(image)
 
+    /** Straight boundaries at any angle. Takes a moment the first time, see [prepareLines]. */
+    internal val lines: List<ImageLine> by lazy { image.findLines() }
+
+    /** Looks for slanted lines in advance, so that the first drag does not have to wait. Can run on another thread. */
+    public fun prepareLines() {
+        lines
+    }
+
     /**
      * Returns the boundaries within [range] in ascending order.
      *

@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,8 +57,10 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.CropQuad
@@ -91,6 +94,8 @@ private val PulseWidth = 3.dp
 
 /** Magnets are shown up to this distance from the moving edge. */
 private val GuideRange = 32.dp
+
+private const val SLANTED_GUIDE_ALPHA = 0.6f
 
 /** Size of one image pixel inside the loupe. */
 private val LoupePixel = 6.dp
@@ -177,6 +182,10 @@ fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Mo
     val crop = editor.state.crop
     val shown = listOf(crop.left, crop.top, crop.right, crop.bottom).map { animateFloatAsState(it.toFloat(), glide) }
 
+    // Perspective needs slanted lines. Looking for them takes a moment, so start before the first drag.
+    val isFree = editor.state.quad != null
+    LaunchedEffect(editor, isFree) { if (isFree) withContext(Dispatchers.Default) { editor.image.detector.prepareLines() } }
+
     val scope = rememberCoroutineScope()
     var selecting: Job? by remember(editor) { mutableStateOf(null) }
 
@@ -194,7 +203,7 @@ fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Mo
                     val frame = viewport.toScreen(editor.state.shape)
                     val quad = editor.state.quad
                     val range = if (down.type == PointerType.Mouse) MagnetRange.Mouse else MagnetRange.Touch
-                    val grab = if (quad != null) grabQuad(editor, settings, quad, frame, down.position, radius, range) else grabEdges(editor, settings, frame, down.position, radius, range)
+                    val grab = if (quad != null) grabQuad(editor, settings, quad, viewport, down.position, radius, range) else grabEdges(editor, settings, frame, down.position, radius, range)
                     val finished = grab != null && drag(editor, viewport, grab, down, density, {
                         tick()
                         scope.launch {
@@ -233,7 +242,7 @@ fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Mo
             listOf(Point(left, top), Point(right, top), Point(right, bottom), Point(left, bottom)).map(viewport::toScreen)
         }
         drawShade(viewport.imageBounds, frame, colors.shade)
-        drag?.let { drawGuides(it.guides, viewport, frame, colors) }
+        drag?.let { drawGuides(it.guides, viewport, colors) }
         drawFrame(frame, editor.state.selected?.side, drag?.snapped.orEmpty(), pulse.value, settings.corners || editor.state.quad != null, colors)
         drag?.let { drawLoupe(editor, viewport, it, settings.loupe, colors) }
     }
@@ -243,8 +252,8 @@ fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Mo
 private class Grab(val sides: Set<Int>, val move: (shift: Offset, pixelsPerDp: Float) -> Held)
 private class Held(val snapped: Set<Int>, val justSnapped: Boolean, val guides: List<Guide> = emptyList())
 
-/** A magnet near a moving edge, at image coordinate [position]. */
-private class Guide(val axis: Axis, val position: Int, val alpha: Float)
+/** A boundary near a moving edge, in image coordinates. */
+private class Guide(val from: Point, val to: Point, val alpha: Float)
 
 /** Grabs the edge near [point], or both edges near a corner if corners can be dragged. Returns null if there are none. */
 private fun grabEdges(editor: Editor, settings: EditorSettings, corners: List<Offset>, point: Offset, radius: Float, range: MagnetRange): Grab? {
@@ -284,7 +293,10 @@ private fun grabEdges(editor: Editor, settings: EditorSettings, corners: List<Of
                 val span = state.crop.spanAlong(edge)
                 for (magnet in snappers.getValue(edge).magnets(result.position.toFloat(), pixelsPerDp, span, GuideRange.value, settings.snap)) {
                     val near = 1 - abs(magnet.position - result.position) / (GuideRange.value * pixelsPerDp)
-                    guides += Guide(edge.axis, magnet.position, near.coerceIn(0f, 1f) * (0.5f + magnet.strength / 2).coerceAtMost(1f))
+                    val at = magnet.position.toFloat()
+                    val from = if (edge.axis == Axis.VERTICAL) Point(at, span.first.toFloat()) else Point(span.first.toFloat(), at)
+                    val to = if (edge.axis == Axis.VERTICAL) Point(at, span.last + 1f) else Point(span.last + 1f, at)
+                    guides += Guide(from, to, near.coerceIn(0f, 1f) * (0.5f + magnet.strength / 2).coerceAtMost(1f))
                 }
             }
         }
@@ -303,7 +315,8 @@ private fun nearer(at: Float, low: Float, high: Float, radius: Float, lowEdge: C
 }
 
 /** Grabs the free corner near [point], or else the side near it. */
-private fun grabQuad(editor: Editor, settings: EditorSettings, quad: CropQuad, corners: List<Offset>, point: Offset, radius: Float, range: MagnetRange): Grab? {
+private fun grabQuad(editor: Editor, settings: EditorSettings, quad: CropQuad, viewport: Viewport, point: Offset, radius: Float, range: MagnetRange): Grab? {
+    val corners = viewport.toScreen(quad)
     val corner = corners.indices.minBy { (corners[it] - point).getDistance() }
     val side = corners.indices.minBy { (nearestOnSide(corners, it, point) - point).getDistance() }
     val handle = when {
@@ -312,11 +325,14 @@ private fun grabQuad(editor: Editor, settings: EditorSettings, quad: CropQuad, c
         else -> return null
     }
     val sides = if (handle is QuadHandle.Corner) setOf(corner, (corner + 3) % 4) else setOf(side)
-    val snapper = QuadSnapper(editor.image.detector, handle, quad, range)
-    return Grab(sides) { shift, pixelsPerDp ->
-        val result = snapper.drag(Point(shift.x, shift.y), pixelsPerDp, settings.snap)
+    val grabbed = (handle as? QuadHandle.Side)?.let { viewport.toImage(nearestOnSide(corners, it.index, point)) }?.let { Point(it.x, it.y) }
+    val snapper = QuadSnapper(editor.image.detector, handle, quad, range, grabbed)
+    return Grab(sides) { offset, pixelsPerDp ->
+        val shift = Point(offset.x, offset.y)
+        val result = snapper.drag(shift, pixelsPerDp, settings.snap)
         editor.state.reshape(result.quad)
-        Held(if (result.snapped) sides else emptySet(), result.justSnapped)
+        val near = if (settings.snap == SnapLevel.STRONG) snapper.guides(shift, GuideRange.value * pixelsPerDp) else emptyList()
+        Held(if (result.snapped) sides else emptySet(), result.justSnapped, near.map { Guide(it.from, it.to, SLANTED_GUIDE_ALPHA) })
     }
 }
 
@@ -441,10 +457,10 @@ private fun DrawScope.drawHandles(corners: List<Offset>, color: Color, thickness
 }
 
 /** Shows where the moving edges can snap to. Magnets get clearer as the edge comes closer. */
-private fun DrawScope.drawGuides(guides: List<Guide>, viewport: Viewport, frame: List<Offset>, colors: CanvasColors) {
+private fun DrawScope.drawGuides(guides: List<Guide>, viewport: Viewport, colors: CanvasColors) {
     for (guide in guides) {
-        val at = viewport.toScreen(Point(guide.position.toFloat(), guide.position.toFloat()))
-        val (from, to) = if (guide.axis == Axis.VERTICAL) Offset(at.x, frame[0].y) to Offset(at.x, frame[2].y) else Offset(frame[0].x, at.y) to Offset(frame[2].x, at.y)
+        val from = viewport.toScreen(guide.from)
+        val to = viewport.toScreen(guide.to)
         // A dark rim keeps the light line visible on light content.
         drawLine(colors.halo.copy(alpha = colors.halo.alpha * guide.alpha), from, to, (LineWidth + HaloWidth * 2).toPx())
         drawLine(colors.snapped.copy(alpha = guide.alpha), from, to, LineWidth.toPx())

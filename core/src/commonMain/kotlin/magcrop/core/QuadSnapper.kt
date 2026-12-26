@@ -19,20 +19,23 @@ public sealed interface QuadHandle {
 /** Result of a drag step. [justSnapped] is true only at the moment of snapping, to trigger haptics. */
 public data class QuadDrag(val quad: CropQuad, val snapped: Boolean, val justSnapped: Boolean)
 
+/** A visible boundary that a side can lie on. */
+public data class LineGuide(val from: Point, val to: Point)
+
 /**
  * The feel of dragging a corner or side of a free crop. Snaps to straight lines at any angle.
  *
  * Create a new one for each drag. [start] is the crop from before the drag, which does not hold the handle until it has left.
+ * [grabbed] is where the finger took hold of a side.
  */
 public class QuadSnapper(
-    private val image: PixelImage,
+    private val detector: EdgeDetector,
     private val handle: QuadHandle,
     private val start: CropQuad,
     private val range: MagnetRange = MagnetRange.Touch,
+    private val grabbed: Point? = null,
 ) {
-    public constructor(detector: EdgeDetector, handle: QuadHandle, start: CropQuad, range: MagnetRange = MagnetRange.Touch) :
-        this(detector.image, handle, start, range)
-
+    private val image = detector.image
     private val size = ImageSize(image.width, image.height)
     private var last = start
     private var held: CropQuad? = null
@@ -41,6 +44,7 @@ public class QuadSnapper(
 
     /** [shift] is how far the finger has moved in image pixels, [pixelsPerDp] the image pixels per dp at the current zoom. */
     public fun drag(shift: Point, pixelsPerDp: Float, level: SnapLevel = SnapLevel.SOFT): QuadDrag {
+        if (level == SnapLevel.STRONG) return jump(shift, pixelsPerDp)
         val free = move(shift)
         if (free != null) last = free
         if (level == SnapLevel.OFF || free == null) {
@@ -48,10 +52,8 @@ public class QuadSnapper(
             return QuadDrag(last, snapped = false, justSnapped = false)
         }
         // A corner has to be aimed at in two directions at once, so lines hold twice as far out.
-        // Slanted lines cannot be listed in advance, so even the strong level only pulls from further away.
-        val strength = if (level == SnapLevel.STRONG) STRONGER else 1f
-        val hold = 2 * range.hold * strength * pixelsPerDp
-        val reach = (range.reach + range.hold) * strength * pixelsPerDp
+        val hold = 2 * range.hold * pixelsPerDp
+        val reach = (range.reach + range.hold) * pixelsPerDp
         if (distance(free, start) > reach) departed = true
         val previous = held
         val found = snap(free, reach)
@@ -73,6 +75,111 @@ public class QuadSnapper(
         val quad = if (next == null || snapped) next ?: free else next.towards(free, attract(distance, hold, reach) / distance)
         return QuadDrag(quad.takeIf { it.isUsable() && it.fits(size) } ?: free, snapped, signals)
     }
+
+    /** A place where the handle can rest at the strong level. */
+    private class Rest(val lines: List<ImageLine>, val distanceTo: (Point) -> Float, val quad: () -> CropQuad?)
+
+    private val rests: List<Rest> by lazy {
+        when (handle) {
+            is QuadHandle.Side -> restsOfSide(handle.index)
+            is QuadHandle.Corner -> restsOfCorner(handle.index)
+        }
+    }
+    private var resting: Rest? = null
+
+    /** Goes straight to the visible line, or the place where two of them meet, that is nearest to the finger. Never rests in between. */
+    private fun jump(shift: Point, pixelsPerDp: Float): QuadDrag {
+        val from = when (handle) {
+            is QuadHandle.Corner -> start.corners[handle.index]
+            is QuadHandle.Side -> grabbed ?: ((start.corners[handle.index] + start.corners[(handle.index + 1) % 4]) * 0.5f)
+        }
+        val finger = (from + shift).let { Point(it.x.coerceIn(0f, size.width.toFloat()), it.y.coerceIn(0f, size.height.toFloat())) }
+        val nearest = rests.minByOrNull { it.distanceTo(finger) } ?: return QuadDrag(start, snapped = false, justSnapped = false)
+        val previous = resting
+        // Halfway between two lines, a trembling finger must not switch back and forth.
+        val stays = previous != null && previous.distanceTo(finger) - nearest.distanceTo(finger) < pixelsPerDp
+        val next = if (stays) previous else nearest
+        resting = next
+        val quad = next.quad() ?: last
+        val moved = quad != last
+        last = quad
+        return QuadDrag(quad, snapped = true, justSnapped = moved)
+    }
+
+    /** The visible lines next to the handle, up to [within] pixels away from the finger moved by [shift]. */
+    public fun guides(shift: Point, within: Float): List<LineGuide> {
+        val finger = (grabbed ?: start.corners[(handle as? QuadHandle.Corner ?: return emptyList()).index]) + shift
+        return rests.filter { it.distanceTo(finger) <= within }.flatMap { it.lines }.distinct().map { LineGuide(it.from, it.to) }
+    }
+
+    /** All lines that lead roughly along side [index], and the image borders. */
+    private fun linesAlong(index: Int): List<ImageLine> {
+        val side = (start.corners[(index + 1) % 4] - start.corners[index]).unit()
+        // Until the other corners are in place, a side may point far off. Most content is roughly upright.
+        val upright = if (abs(side.x) > abs(side.y)) Point(sign(side.x), 0f) else Point(0f, sign(side.y))
+        val width = size.width.toFloat()
+        val height = size.height.toFloat()
+        val corners = listOf(Point(0f, 0f), Point(width, 0f), Point(width, height), Point(0f, height))
+        val borders = corners.indices.map { ImageLine(corners[it], corners[(it + 1) % 4], Float.MAX_VALUE, null, 0f) }
+        return (borders + detector.lines).filter { line ->
+            val direction = (line.to - line.from).unit()
+            max(abs(direction dot side), abs(direction dot upright)) >= SAME_DIRECTION
+        }
+    }
+
+    private fun restsOfSide(index: Int): List<Rest> = linesAlong(index).mapNotNull { line ->
+        val direction = line.to - line.from
+        val quad = withSide(start, index, line.from, direction)?.within(size)?.takeIf { it.isUsable() } ?: return@mapNotNull null
+        // The line must be visible along a good part of the side, not only somewhere on its extension.
+        val from = quad.corners[index]
+        val side = quad.corners[(index + 1) % 4] - from
+        val length = hypot(side.x, side.y)
+        val ends = listOf(line.from, line.to).map { ((it - from) dot side) / length }
+        val covered = min(length, ends.max()) - max(0f, ends.min())
+        if (covered < length * MIN_COVERED) return@mapNotNull null
+        val unit = direction.unit()
+        Rest(listOf(line), { abs(unit cross (it - line.from)) }) {
+            val exact = line.exact
+            withSide(start, index, exact.from, exact.to - exact.from)?.within(size)?.takeIf { it.isUsable() } ?: quad
+        }
+    }
+
+    private fun restsOfCorner(index: Int): List<Rest> {
+        val before = linesAlong((index + 3) % 4)
+        val after = linesAlong(index)
+        val towardsBefore = start.corners[(index + 3) % 4]
+        val towardsAfter = start.corners[(index + 1) % 4]
+        return before.flatMap { first ->
+            after.mapNotNull { second ->
+                val meeting = first.meet(second)?.within(size) ?: return@mapNotNull null
+                if (!first.startsAt(meeting, towardsBefore) || !second.startsAt(meeting, towardsAfter)) return@mapNotNull null
+                val quad = start.withCorner(index, meeting).takeIf { it.isUsable() } ?: return@mapNotNull null
+                Rest(listOf(first, second), meeting::distanceTo) {
+                    first.exact.meet(second.exact)?.within(size)?.let { start.withCorner(index, it) }?.takeIf { it.isUsable() } ?: quad
+                }
+            }
+        }
+    }
+
+    /** Whether the line can be seen from [corner] on in the direction of [neighbour], perhaps after a short gap. */
+    private fun ImageLine.startsAt(corner: Point, neighbour: Point): Boolean {
+        val unit = (to - from).unit()
+        val forward = if (unit dot (neighbour - corner) > 0) unit else unit * -1f
+        val ends = listOf(from, to).map { (it - corner) dot forward }
+        val length = ends.max() - ends.min()
+        return ends.min() <= length * MAX_GAP && ends.max() >= length * MIN_COVERED
+    }
+
+    private fun ImageLine.meet(other: ImageLine) = intersection(from, to - from, other.from, other.to - other.from)
+    private fun Point.unit() = this * (1 / hypot(x, y))
+
+    /** Null if the position is clearly outside the image. Rounding errors are corrected. */
+    private fun Point.within(size: ImageSize): Point? {
+        val inside = Point(x.coerceIn(0f, size.width.toFloat()), y.coerceIn(0f, size.height.toFloat()))
+        return inside.takeIf { distanceTo(it) < SAME_PLACE }
+    }
+
+    private fun CropQuad.within(size: ImageSize): CropQuad? = CropQuad(corners.map { it.within(size) ?: return null })
 
     private fun CropQuad.towards(other: CropQuad, share: Float) =
         (0..3).fold(this) { quad, i -> quad.withCorner(i, corners[i] + (other.corners[i] - corners[i]) * share) }
@@ -164,15 +271,21 @@ public class QuadSnapper(
         /** Differences up to this many pixels are measuring errors. */
         const val SAME_PLACE = 1.5f
 
-        /** How much further lines pull at the strong level. */
-        const val STRONGER = 1.5f
-
         /** Shortest part of a side to look at. */
         const val MIN_SIDE = 80f
 
         /** How much a line may turn away from the current side, as a slope. */
         const val MAX_TURN = 0.3f
         const val FINE_REACH = 3f
+
+        /** Smallest cosine between a side and a line it can lie on, about 30 degrees. */
+        const val SAME_DIRECTION = 0.87f
+
+        /** Smallest share of a side along which its line must be visible. */
+        const val MIN_COVERED = 0.25f
+
+        /** Largest gap between a corner and the visible part of its line, as a share of that part. Something may be in the way. */
+        const val MAX_GAP = 0.3f
     }
 }
 

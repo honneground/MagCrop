@@ -25,6 +25,7 @@ import java.io.File
 import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.math.min
+import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -209,6 +210,14 @@ class DesktopAppTest {
     fun `free corners work in a narrow window`() = test(440, 760) { controller ->
         val editor = edit(controller, page("a.png"))
         onNodeWithContentDescription("Perspective").performClick()
+        drag(editor, Offset(0f, 0f), Offset(60f, 200f))
+        // Nothing is visible at that place, so the corner goes to where the title bar meets the image border.
+        val strong = editor.state.quad!!.corners[0]
+        assertTrue(strong.x < 1 && abs(strong.y - 120) < 1, "$strong")
+        runOnUiThread {
+            editor.state.undo()
+            controller.settings.snap = SnapLevel.OFF
+        }
         drag(editor, Offset(0f, 0f), Offset(60f, 200f))
         assertTrue(editor.state.quad!!.corners[0].x > 40, "${editor.state.quad}")
         onNodeWithContentDescription("Straighten").assertExists()
