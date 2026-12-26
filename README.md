@@ -6,7 +6,7 @@ An image cropper for Android, desktop and the web with magnetic edges, tuned for
 - **Loupe**: shows the middle of the edge you drag, or the part at your finger.
 - **Tap to select**: a tap selects the card, picture or list row around it, and tapping again steps outwards.
 - **Batches**: decide on the first image and all others reuse its crop. "Snap each" looks up the edges again in every image instead, and lists unclear ones for review.
-- **Perspective**: crop tilted or skewed content, such as a photographed page. Tap it to select it, or drag the corners, which snap to slanted lines. The result is straightened into a rectangle.
+- **Perspective**: crop tilted or skewed content, such as a photographed page. Tap it to select it, or drag the corners, which snap to slanted lines. The result is straightened into a rectangle, even if a part of the content lies outside the photo.
 - **Saved crops**: keep frequently used crops and apply them to other images of the same size.
 - **Phones, tablets and desktop**: controls move beside the image in wide windows.
 
@@ -64,3 +64,7 @@ Requires JDK 17 or later and the Android SDK (platform 37.2, build tools 37.0.0)
 The code is split into `core` (edge detection and crop calculations), `ui` (screens and state shared by all platforms), `app` (Android), `desktop`, `web`, and `verify` (accuracy measurements).
 
 Sources and labels for the public screenshots are in `verify/public/`. `samples/` is never committed. To measure errors, put a `labels.csv` in the same folder with lines of `file name,v or h,position[,start,end]`.
+
+## License
+
+Copyright (C) 2026 honneground. MagCrop is free software under the [GNU General Public License, version 3](LICENSE).
