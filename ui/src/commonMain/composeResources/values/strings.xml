@@ -6,6 +6,7 @@
 
     <string name="drop_hint">You can also drop images onto this window</string>
 
+    <string name="web_hint">You can also drop or paste images. They never leave your device.</string>
     <string name="pick_failed">Can't show the file dialog. Drop images onto this window instead.</string>
     <string name="open_failed">Can't open this image</string>
     <string name="too_large">Image too large, not enough memory</string>
@@ -13,6 +14,7 @@
     <string name="save_failed">Couldn't save. The original is unchanged.</string>
     <string name="busy">Still cropping. Wait for it to finish.</string>
     <string name="saved">Saved to Pictures/MagCrop</string>
+    <string name="downloaded">Downloaded</string>
     <string name="delete_result">Delete</string>
     <string name="deleted">Cropped image deleted</string>
     <string name="delete_failed">Results that couldn't be deleted: %1$d</string>
@@ -82,6 +84,8 @@
         <item quantity="other">%1$d images cropped</item>
     </plurals>
     <string name="result_folder">Saved in Pictures/MagCrop</string>
+    <string name="result_ready">Ready to download</string>
+    <string name="download_all">Download results</string>
     <string name="result_unsure">Needs review · %1$d</string>
     <string name="review_hint">Some edges had no clear match. Tap to adjust.</string>
     <string name="save_review">Replace result</string>

@@ -63,7 +63,7 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
                 Screen.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { ContainedLoadingIndicator(Modifier.size(96.dp)) }
                 is Screen.Editing -> EditorScreen(screen.editor, model.settings, model.saved, model.saving, model::back, model::select, model::export, inner)
                 is Screen.Exporting -> ExportingScreen(screen, model::cancelExport, inner)
-                is Screen.Finished -> FinishedScreen(screen.session, model::review, model::continueRest, model::deleteAndRedo, model::back, inner)
+                is Screen.Finished -> FinishedScreen(screen.session, model::review, model::continueRest, model::deleteAndRedo, model::back, if (model.downloads) model::downloadResults else null, inner)
             }
         }
     }

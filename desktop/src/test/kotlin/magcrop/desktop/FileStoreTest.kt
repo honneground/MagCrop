@@ -1,6 +1,7 @@
 package magcrop.desktop
 
 import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -21,6 +22,8 @@ import magcrop.core.ImageSize
 import magcrop.core.Point
 import magcrop.core.toQuad
 import magcrop.ui.UnreadableImageException
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
 
 class FileStoreTest {
     private val folder: File = Files.createTempDirectory("magcrop-test").toFile()
@@ -68,6 +71,18 @@ class FileStoreTest {
         val expected = source.getSubimage(10, 20, 100, 60).pixels()
         assertContentEquals(expected, ImageIO.read(File(store.export(path, crop, null).result)).pixels())
         assertContentEquals(expected, ImageIO.read(File(store.export(path, crop.toQuad(), null).result)).pixels())
+    }
+
+    @Test
+    fun `WebP becomes PNG to stay lossless`() {
+        val source = noise(60, 60)
+        val png = File(write(source, "a.png")).readBytes()
+        val webp = Image.makeFromEncoded(png).encodeToData(EncodedImageFormat.WEBP, 100)!!.bytes
+        val path = File(folder, "photo.webp").also { it.writeBytes(webp) }.path
+        val result = File(store.export(path, CropRect(5, 5, 45, 45), null).result)
+        assertEquals("photo_crop.png", result.name)
+        val decoded = ImageIO.read(ByteArrayInputStream(Image.makeFromEncoded(webp).encodeToData(EncodedImageFormat.PNG)!!.bytes))
+        assertContentEquals(decoded.getSubimage(5, 5, 40, 40).pixels(), ImageIO.read(result).pixels())
     }
 
     @Test

@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -8,6 +9,8 @@ kotlin {
     explicitApi()
     // The Android app uses this module, so the bytecode stays at 17.
     jvm { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs { browser() }
     sourceSets.jvmTest.dependencies { implementation(kotlin("test")) }
 }
 

@@ -1,6 +1,6 @@
 # MagCrop
 
-An image cropper for Android and desktop with magnetic edges, tuned for screenshots. Drag close to a boundary in the image and the crop snaps to it, then apply the same crop to many images at once.
+An image cropper for Android, desktop and the web with magnetic edges, tuned for screenshots. Drag close to a boundary in the image and the crop snaps to it, then apply the same crop to many images at once.
 
 - **Magnetic edges**: by default, edges stop only at boundaries detected in the image. Two softer levels allow every position.
 - **Loupe**: shows the middle of the edge you drag, or the part at your finger.
@@ -12,11 +12,13 @@ An image cropper for Android and desktop with magnetic edges, tuned for screensh
 
 ## Download
 
+The [web version](https://honneground.github.io/MagCrop/) runs in the browser without installing anything.
+
 The [latest release](https://github.com/honneground/MagCrop/releases/latest) has an APK for Android 10 or later and a portable version for Windows.
 
 ## Status
 
-Everything above works, but the Android app has only been tested on an emulator (Android 16) and the desktop version only on Windows 11. Snapping is still below some of its accuracy targets, see the [validation record](docs/edge-detection.md).
+Everything above works, but the Android app has only been tested on an emulator (Android 16) the desktop version only on Windows 11, and the web version only in Chromium browsers. Snapping is still below some of its accuracy targets, see the [validation record](docs/edge-detection.md).
 
 The UI follows Material 3 Expressive, with colours from the wallpaper on Android 12 and later. The full plan is in the [requirements](docs/requirements.md).
 
@@ -32,12 +34,19 @@ Open images with the button, by dropping files or folders onto the window, or by
 | Ctrl+O | Choose images |
 | Esc | Back |
 
+## Web
+
+Open images with the button, by dropping them onto the page, or by pasting them. The keyboard shortcuts are the same as on desktop, except Ctrl+O. Images are processed on your device and never uploaded.
+
+A single result is downloaded right away, and a batch as one ZIP archive. After the first visit the page also works offline, and the browser can install it as an app.
+
 ## Known limitations
 
 - "Snap each" works with upright crops only, not in perspective mode.
 - The system photo picker does not reveal original file names, so results picked inside the app are named by capture time, for example `20261225_234800_crop.png`. Images shared to MagCrop from a gallery keep their names.
 - Keep the app in the foreground during a batch. The system may interrupt it if it stays in the background too long.
-- Formats that cannot be written directly, such as HEIC on Android and GIF or BMP on desktop, are saved as PNG. The desktop version cannot open HEIC.
+- Formats that cannot be written directly, such as HEIC on Android and WebP, GIF or BMP on desktop and the web, are saved as PNG. The desktop and web versions cannot open HEIC.
+- The web version keeps all images in memory, so very large batches may need the Android or desktop version.
 
 ## Development
 
@@ -47,10 +56,11 @@ Requires JDK 17 or later and the Android SDK (platform 37.2, build tools 37.0.0)
 - `./gradlew :desktop:run`: starts the desktop version.
 - `./gradlew :desktop:createDistributable`: builds a portable folder with its own Java runtime in `desktop/build/compose/binaries/main/app/`. Needs a JDK that includes `jpackage`.
 - `./gradlew :desktop:test`: tests the desktop version without opening a window.
+- `./gradlew :web:site`: builds the web version in `web/build/site/`. Any static web server can host it. Pushing to `main` publishes it to GitHub Pages.
 - `./gradlew :core:jvmTest`: runs the edge detection tests and accuracy statistics.
 - `./gradlew :app:connectedDebugAndroidTest`: tests cropping, batches and magnetic dragging on a connected phone or emulator. It installs the debug build first and uninstalls MagCrop afterwards.
 - `./gradlew :verify:run --args="samples/some-folder -v"`: checks the real screenshots in a folder and writes annotated images to `build/verify/`.
 
-The code is split into `core` (edge detection and crop calculations), `ui` (screens and state shared by all platforms), `app` (Android), `desktop`, and `verify` (accuracy measurements).
+The code is split into `core` (edge detection and crop calculations), `ui` (screens and state shared by all platforms), `app` (Android), `desktop`, `web`, and `verify` (accuracy measurements).
 
 Sources and labels for the public screenshots are in `verify/public/`. `samples/` is never committed. To measure errors, put a `labels.csv` in the same folder with lines of `file name,v or h,position[,start,end]`.

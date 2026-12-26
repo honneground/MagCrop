@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>MagCrop</title>
+    <meta name="description" content="Crop images with edges that snap into place. Works offline, and images never leave your device.">
+    <meta name="theme-color" content="#FEF7FF" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#141218" media="(prefers-color-scheme: dark)">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icons/icon-192.png">
+    <link rel="apple-touch-icon" href="icons/apple-180.png">
+    <style>
+        :root { color-scheme: light dark; }
+        html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; background: light-dark(#FEF7FF, #141218); }
+        #app {
+            position: fixed;
+            inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+            touch-action: none;
+        }
+        #splash {
+            position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 24px;
+            padding: 24px; text-align: center; font: 16px system-ui, sans-serif; color: light-dark(#49454F, #CAC4D0);
+        }
+    </style>
+</head>
+<body>
+    <div id="splash">
+        <img src="icons/icon-192.png" width="96" height="96" alt="">
+        <div id="message">Loading MagCrop…</div>
+    </div>
+    <div id="app"></div>
+    <script src="browser.js"></script>
+    <script src="magcrop.js"></script>
+</body>
+</html>

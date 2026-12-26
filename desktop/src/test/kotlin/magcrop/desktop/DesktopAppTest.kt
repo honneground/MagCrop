@@ -43,6 +43,7 @@ import magcrop.ui.CropController
 import magcrop.ui.Editor
 import magcrop.ui.LoupeMode
 import magcrop.ui.Screen
+import magcrop.ui.onKey
 
 @OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
 class DesktopAppTest {

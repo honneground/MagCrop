@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
+import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -16,6 +18,14 @@ kotlin {
         compilerOptions { jvmTarget = JvmTarget.JVM_17 }
     }
     jvm("desktop") { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
+    @OptIn(ExperimentalWasmDsl::class)
+    wasmJs { browser() }
+
+    // Desktop and web both draw with Skia, so they share the code for image files in skiaMain.
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common { group("skia") { withCompilations { it.target.name == "desktop" || it.target.name == "wasmJs" } } }
+    }
 
     compilerOptions {
         optIn.addAll(

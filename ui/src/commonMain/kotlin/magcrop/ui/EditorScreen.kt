@@ -260,8 +260,7 @@ private fun EdgeToolbar(editor: Editor, settings: EditorSettings) {
             Res.string.snap,
             when (settings.snap) {
                 SnapLevel.STRONG -> Res.drawable.ic_magnet_strong
-                SnapLevel.SOFT -> Res.drawable.ic_magnet
-                SnapLevel.OFF -> Res.drawable.ic_magnet_off
+                SnapLevel.SOFT, SnapLevel.OFF -> Res.drawable.ic_magnet
             },
             settings.snap != SnapLevel.OFF,
             listOf(

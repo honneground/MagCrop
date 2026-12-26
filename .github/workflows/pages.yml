@@ -1,0 +1,38 @@
+# Publishes the web version to GitHub Pages.
+name: Web version
+
+on:
+  push:
+    branches: [main]
+    paths: ["core/**", "ui/**", "web/**", "*.gradle.kts", "gradle.properties", "gradle/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew :core:jvmTest :web:site
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/build/site
+      - id: deployment
+        uses: actions/deploy-pages@v5

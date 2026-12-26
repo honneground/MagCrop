@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,7 +35,7 @@ class EditorSettings(private val file: TextFile? = null, private val scope: Coro
     init {
         if (file != null) scope?.launch {
             try {
-                val read = lock.withLock { withContext(Dispatchers.IO) { file.read() } }
+                val read = lock.withLock { withContext(background) { file.read() } }
                 if (read != null && !changed) values = parseSettings(read)
             } catch (e: Exception) {
                 onError(e)
@@ -52,7 +51,7 @@ class EditorSettings(private val file: TextFile? = null, private val scope: Coro
                 // Takes the values when it is this job's turn, so the last write always has the latest state.
                 lock.withLock {
                     val text = values.run { "${snap.name} ${loupe.name} $corners" }
-                    withContext(Dispatchers.IO) { file.write(text) }
+                    withContext(background) { file.write(text) }
                 }
             } catch (e: Exception) {
                 onError(e)

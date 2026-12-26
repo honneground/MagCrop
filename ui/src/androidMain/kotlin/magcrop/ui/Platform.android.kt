@@ -12,6 +12,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+
+internal actual val background: CoroutineDispatcher = Dispatchers.IO
 
 @Composable
 actual fun systemColorScheme(dark: Boolean): ColorScheme? {

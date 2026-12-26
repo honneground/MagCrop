@@ -2,7 +2,6 @@ package magcrop.ui
 
 import androidx.compose.runtime.mutableStateListOf
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,7 +30,7 @@ class SavedCrops(private val file: TextFile, private val scope: CoroutineScope, 
     init {
         scope.launch {
             try {
-                val saved = lock.withLock { withContext(Dispatchers.IO) { file.read() } }.orEmpty().lines().mapNotNull(::parse)
+                val saved = lock.withLock { withContext(background) { file.read() } }.orEmpty().lines().mapNotNull(::parse)
                 crops += saved.filter { it !in crops }
             } catch (e: Exception) {
                 onError(e)
@@ -58,7 +57,7 @@ class SavedCrops(private val file: TextFile, private val scope: CoroutineScope, 
                 // Takes the list when it is this job's turn, so the last write always has the latest state.
                 lock.withLock {
                     val text = crops.joinToString("\n", transform = ::format)
-                    withContext(Dispatchers.IO) { file.write(text) }
+                    withContext(background) { file.write(text) }
                 }
             } catch (e: Exception) {
                 onError(e)

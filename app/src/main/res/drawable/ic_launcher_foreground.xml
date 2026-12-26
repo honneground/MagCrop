@@ -5,10 +5,10 @@
     android:viewportHeight="108">
     <group
         android:rotation="45"
-        android:scaleX="0.95"
-        android:scaleY="0.95"
-        android:translateX="49"
-        android:translateY="59">
+        android:scaleX="0.76"
+        android:scaleY="0.76"
+        android:translateX="47.5"
+        android:translateY="60.5">
         <path
             android:pathData="M-20,-6 V2 A20,20 0 0 0 20,2 V-6 H8 V2 A8,8 0 0 1 -8,2 V-6 Z"
             android:fillColor="#FFFFFFFF" />
@@ -17,8 +17,8 @@
             android:fillColor="#FFFFB4AB" />
     </group>
     <path
-        android:pathData="M58,31 H74 A3,3 0 0 1 77,34 V50"
-        android:strokeWidth="5"
+        android:pathData="M57.5,32 H71 A5,5 0 0 1 76,37 V50.5"
+        android:strokeWidth="7.2"
         android:strokeColor="#FFFFD8E4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />

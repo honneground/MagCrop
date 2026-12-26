@@ -22,7 +22,7 @@ class UnreadableImageException(image: String, cause: Throwable? = null) : Except
 class ImageTooLargeException(cause: Throwable) : Exception("Image too large", cause)
 
 /**
- * Reads and writes images on one platform. An image is addressed by a content URI on Android and a file path on desktop.
+ * Reads and writes images on one platform. An image is addressed by a content URI on Android, a file path on desktop and a made-up name on the web.
  *
  * All functions block, so call them from a background thread.
  */
@@ -44,6 +44,12 @@ interface ImageStore {
 
     /** Returns null if the image cannot be read. */
     fun thumbnail(image: String): ImageBitmap?
+
+    /** Whether results stay inside the app until the user downloads them, as in a browser. */
+    val downloads: Boolean get() = false
+
+    /** Hands [results] over to the user. Only called if this store [downloads]. */
+    fun download(results: List<String>) = Unit
 
     fun warn(message: String, cause: Throwable)
 }

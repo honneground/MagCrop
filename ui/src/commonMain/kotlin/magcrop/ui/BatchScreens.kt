@@ -80,6 +80,7 @@ fun FinishedScreen(
     onContinue: () -> Unit,
     onRedo: () -> Unit,
     onDone: () -> Unit,
+    onDownload: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val saved = session.items.count { it.outcome is Outcome.Saved }
@@ -101,30 +102,33 @@ fun FinishedScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = list, content = sections)
                 Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.weight(1f).verticalScroll(rememberScrollState()), Alignment.Center) { Summary(saved) }
-                    FinishedActions(saved, rest, onContinue, onRedo, onDone)
+                    Box(Modifier.weight(1f).verticalScroll(rememberScrollState()), Alignment.Center) { Summary(saved, onDownload != null) }
+                    FinishedActions(saved, rest, onContinue, onRedo, onDone, onDownload)
                 }
             }
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 LazyColumn(Modifier.weight(1f).widthIn(max = MaxListWidth).fillMaxWidth(), verticalArrangement = list) {
-                    item { Summary(saved) }
+                    item { Summary(saved, onDownload != null) }
                     sections()
                 }
-                FinishedActions(saved, rest, onContinue, onRedo, onDone)
+                FinishedActions(saved, rest, onContinue, onRedo, onDone, onDownload)
             }
         }
     }
 }
 
 @Composable
-private fun FinishedActions(saved: Int, rest: Int, onContinue: () -> Unit, onRedo: () -> Unit, onDone: () -> Unit) {
+private fun FinishedActions(saved: Int, rest: Int, onContinue: () -> Unit, onRedo: () -> Unit, onDone: () -> Unit, onDownload: (() -> Unit)?) {
+    val canDownload = onDownload != null && saved > 0
     Column(Modifier.widthIn(max = MaxActionWidth).fillMaxWidth().padding(vertical = 16.dp), Arrangement.spacedBy(8.dp)) {
+        if (canDownload) PrimaryAction(stringResource(Res.string.download_all), onDownload)
         if (rest > 0) {
-            PrimaryAction(pluralStringResource(Res.plurals.continue_rest, rest, rest), onContinue, icon = Res.drawable.ic_crop)
+            val label = pluralStringResource(Res.plurals.continue_rest, rest, rest)
+            if (canDownload) SecondaryAction(label, onContinue) else PrimaryAction(label, onContinue, icon = Res.drawable.ic_crop)
         }
         if (saved > 0) SecondaryAction(stringResource(Res.string.delete_and_redo), onRedo)
-        if (rest > 0) {
+        if (rest > 0 || canDownload) {
             SecondaryAction(stringResource(Res.string.done), onDone)
         } else {
             PrimaryAction(stringResource(Res.string.done), onDone, icon = Res.drawable.ic_check)
@@ -133,7 +137,7 @@ private fun FinishedActions(saved: Int, rest: Int, onContinue: () -> Unit, onRed
 }
 
 @Composable
-private fun Summary(saved: Int) {
+private fun Summary(saved: Int, downloads: Boolean) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (saved > 0) {
@@ -145,7 +149,7 @@ private fun Summary(saved: Int) {
         Text(pluralStringResource(Res.plurals.result_saved, saved, saved), style = MaterialTheme.typography.headlineLargeEmphasized)
         if (saved > 0) {
             Spacer(Modifier.height(4.dp))
-            Text(stringResource(Res.string.result_folder), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+            Text(stringResource(if (downloads) Res.string.result_ready else Res.string.result_folder), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
         }
     }
 }

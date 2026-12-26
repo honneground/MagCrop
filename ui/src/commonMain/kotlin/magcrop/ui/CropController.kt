@@ -5,10 +5,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,7 +51,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         }
         session = null
         load {
-            val items = withContext(Dispatchers.IO) {
+            val items = withContext(background) {
                 images.distinct().mapIndexed { index, image ->
                     ensureActive()
                     BatchItem(index, image, readSizeOrNull(image))
@@ -77,7 +77,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         val saved = item.outcome as? Outcome.Saved ?: return
         load {
             try {
-                val image = withContext(Dispatchers.IO) { store.load(item.source) }
+                val image = withContext(background) { store.load(item.source) }
                 screen = Screen.Editing(Editor(current, item, image, saved))
             } catch (e: CancellationException) {
                 throw e
@@ -122,7 +122,12 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         saving = true
         scope.launch {
             notice = when (val outcome = exportOne(editor.item, editor.state.shape)) {
-                is Outcome.Saved -> Notice(Res.string.saved, outcome.result)
+                is Outcome.Saved -> if (store.downloads) {
+                    store.download(listOf(outcome.result))
+                    Notice(Res.string.downloaded)
+                } else {
+                    Notice(Res.string.saved, outcome.result)
+                }
                 is Outcome.Failed -> Notice(if (outcome.reason == Res.string.write_failed) Res.string.save_failed else outcome.reason)
                 Outcome.Skipped -> null
             }
@@ -162,6 +167,8 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
                 if (progress.cancelling) break
                 item.outcome = exportOne(item, crop!!, if (session.snapEach) session.stateFor(item.size!!).memory else null)
                 screen = (screen as Screen.Exporting).let { it.copy(done = it.done + 1) }
+                // Without a second thread, this is the only chance to draw the progress.
+                if (store.downloads) delay(1)
             }
             screen = Screen.Finished(session)
         }
@@ -173,7 +180,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         screen = progress.copy(cancelling = true)
     }
 
-    private suspend fun exportOne(item: BatchItem, crop: CropShape, memory: EdgeMemory? = null): Outcome = withContext(Dispatchers.IO) {
+    private suspend fun exportOne(item: BatchItem, crop: CropShape, memory: EdgeMemory? = null): Outcome = withContext(background) {
         try {
             store.export(item.source, crop, memory).let { Outcome.Saved(it.result, it.crop, it.unsure.isNotEmpty()) }
         } catch (e: UnreadableImageException) {
@@ -211,9 +218,17 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         }
     }
 
+    /** Whether the results of a batch still have to be downloaded. */
+    val downloads get() = store.downloads
+
+    fun downloadResults() {
+        val current = (screen as? Screen.Finished)?.session ?: return
+        store.download(current.savedResults)
+    }
+
     /** Returns the files that could not be deleted. */
     private suspend fun delete(images: List<String>): List<String> =
-        withContext(Dispatchers.IO) { images.filterNot(store::delete) }
+        withContext(background) { images.filterNot(store::delete) }
 
     private fun load(block: suspend () -> Unit) {
         loadJob?.cancel()
@@ -226,7 +241,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         var item = first
         while (item != null) {
             val failure = try {
-                val image = withContext(Dispatchers.IO) { store.load(item.source) }
+                val image = withContext(background) { store.load(item.source) }
                 screen = Screen.Editing(Editor(session, item, image))
                 return
             } catch (e: CancellationException) {
