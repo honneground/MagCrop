@@ -71,6 +71,26 @@ class PictureFinderTest {
     }
 
     @Test
+    fun `a line inside a photo attracts once it fills half of the crop`() {
+        val image = BufferedImage(sample.image.width, sample.image.height, BufferedImage.TYPE_INT_RGB)
+        val x = (photo.left + photo.right) / 2
+        val post = photo.top + 200 until photo.top + 440
+        image.createGraphics().apply {
+            drawImage(sample.image, 0, 0, null)
+            color = Color.WHITE
+            fillRect(x, post.first, 30, post.last - post.first + 1)
+            dispose()
+        }
+        val snapper = EdgeSnapper(EdgeDetector(image.toPixelImage()), Axis.VERTICAL, image.width)
+        for (level in listOf(SnapLevel.STRONG, SnapLevel.SOFT)) {
+            fun attracts(span: IntRange) = snapper.magnets(x.toFloat(), 1f, span, level = level).any { it.position == x }
+            assertEquals(false, attracts(0 until image.height), "whole image, $level")
+            assertEquals(false, attracts(photo.top until photo.bottom), "whole photo, $level")
+            assertEquals(true, attracts(post.first - 60..post.last + 60), "around the line, $level")
+        }
+    }
+
+    @Test
     fun `a tap anywhere on a photo selects all of it`() {
         val finder = AreaFinder(EdgeDetector(sample.image.toPixelImage()))
         for (x in 1..9) for (y in 1..9) {

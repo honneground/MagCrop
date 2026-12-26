@@ -194,21 +194,25 @@ public class EdgeSnapper(
     }
 
     /**
-     * Leaves out the parts of a [line] that belong to the content of a picture, unless they cross most of it.
+     * Leaves out the parts of a [line] that belong to the content of a picture, unless they fill much of the [span].
      *
-     * Null if nothing remains that is unbroken for at least [minRun] of the [span].
+     * So texture does not attract an edge that crosses the whole image, but a line in a photo does once the crop
+     * has been narrowed to where it runs. Null if nothing remains that is unbroken for at least [minRun] of the span.
      */
     private fun withoutPictures(line: SnapCandidate, span: IntRange, minRun: Float): SnapCandidate? {
         val crossed = detector.surePictures.map { if (axis == Axis.VERTICAL) (it.left..it.right) to (it.top until it.bottom) else (it.top..it.bottom) to (it.left until it.right) }
             .filter { (across, _) -> line.position in across }.map { it.second }
         if (crossed.isEmpty() && minRun == 0f) return line
         val last = min(span.last, detector.crossLength(axis) - 1)
+        val length = last - span.first + 1
         val runs = detector.runs(axis, line.position)
             .map { it to min(it.last, last) - max(it.first, span.first) + 1 }.filter { it.second > 0 }
-        val kept = runs.filter { (run, _) ->
-            crossed.none { run.first >= it.first - SAME_LINE && run.last <= it.last + SAME_LINE && run.last - run.first < (it.last - it.first) * MOST_OF_PICTURE }
+        val texture = crossed.flatMap { picture ->
+            val inside = runs.filter { (run, _) -> run.first >= picture.first - SAME_LINE && run.last <= picture.last + SAME_LINE }
+            if (inside.sumOf { it.second } < length * PRESENCE) inside else emptyList()
         }
-        if (kept.none { it.second >= (last - span.first + 1) * minRun }) return null
+        val kept = runs - texture.toSet()
+        if (kept.none { it.second >= length * minRun }) return null
         return if (kept.size == runs.size) line else line.copy(score = line.score * kept.sumOf { it.second } / runs.sumOf { it.second })
     }
 
@@ -261,8 +265,8 @@ public class EdgeSnapper(
         /** Strength of the border of a picture, as clear as a card's. */
         const val PICTURE_STRENGTH = 0.6f
 
-        /** A line inside a picture must run along this much of it, like the edge of a black bar. */
-        const val MOST_OF_PICTURE = 0.8f
+        /** Share of the crop that a line inside a picture must fill, with or without gaps. */
+        const val PRESENCE = 0.5f
 
         /** Difference in pixels up to which two positions belong to the same line. */
         const val SAME_LINE = 3
