@@ -163,8 +163,10 @@ public class EdgeSnapper(
     private fun find(raw: Float, pixelsPerDp: Float, span: IntRange, within: Float, rule: Rule): List<Magnet> {
         val near = max(within, range.reach) * pixelsPerDp
         val crowd = rule.crowd * pixelsPerDp
-        val clear = detector.candidates(axis, (raw - near - crowd).toInt()..(raw + near + crowd).toInt(), coarse(span))
-            .filter { it.position == 0 || it.position == length || it.score >= rule.minStrength && isLong(it.position, span, rule.minRun) }
+        val lines = detector.candidates(axis, (raw - near - crowd).toInt()..(raw + near + crowd).toInt(), coarse(span))
+            .mapNotNull { if (it.position == 0 || it.position == length) it else withoutPictures(it, span, rule.minRun) }
+            .filter { it.score >= rule.minStrength }
+        val clear = withPictureSides(lines, span)
         return clear.filter { line ->
             clear.none {
                 val gap = abs(it.position - line.position)
@@ -174,12 +176,40 @@ public class EdgeSnapper(
         }.map { Magnet(final(it.position, span), it.score) }.filter { abs(it.position - raw) <= near }
     }
 
-    /** Whether the line at [position] is unbroken for at least this [share] of the [span]. */
-    private fun isLong(position: Int, span: IntRange, share: Float): Boolean {
-        if (share == 0f) return true
+    /** Borders of pictures attract edges even where they are faint, or only a small part of the crop touches them. */
+    private fun withPictureSides(lines: List<SnapCandidate>, span: IntRange): List<SnapCandidate> {
+        val result = lines.toMutableList()
+        for (picture in detector.pictures) for (edge in CropEdge.entries) {
+            val position = picture[edge]
+            if (edge.axis != axis || position == 0 || position == length) continue
+            val along = picture.spanAlong(edge)
+            val shared = min(along.last, span.last) - max(along.first, span.first) + 1
+            if (shared < min(along.last - along.first, span.last - span.first) / 2) continue
+            // What was measured along the crop is more precise.
+            val known = result.filter { abs(it.position - position) <= SAME_LINE }.maxByOrNull { it.score }
+            if (known != null) result -= known
+            result += SnapCandidate(known?.position ?: position, max(known?.score ?: 0f, PICTURE_STRENGTH))
+        }
+        return result
+    }
+
+    /**
+     * Leaves out the parts of a [line] that belong to the content of a picture, unless they cross most of it.
+     *
+     * Null if nothing remains that is unbroken for at least [minRun] of the [span].
+     */
+    private fun withoutPictures(line: SnapCandidate, span: IntRange, minRun: Float): SnapCandidate? {
+        val crossed = detector.surePictures.map { if (axis == Axis.VERTICAL) (it.left..it.right) to (it.top until it.bottom) else (it.top..it.bottom) to (it.left until it.right) }
+            .filter { (across, _) -> line.position in across }.map { it.second }
+        if (crossed.isEmpty() && minRun == 0f) return line
         val last = min(span.last, detector.crossLength(axis) - 1)
-        val needed = (last - span.first + 1) * share
-        return detector.runs(axis, position).any { min(it.last, last) - max(it.first, span.first) + 1 >= needed }
+        val runs = detector.runs(axis, line.position)
+            .map { it to min(it.last, last) - max(it.first, span.first) + 1 }.filter { it.second > 0 }
+        val kept = runs.filter { (run, _) ->
+            crossed.none { run.first >= it.first - SAME_LINE && run.last <= it.last + SAME_LINE && run.last - run.first < (it.last - it.first) * MOST_OF_PICTURE }
+        }
+        if (kept.none { it.second >= (last - span.first + 1) * minRun }) return null
+        return if (kept.size == runs.size) line else line.copy(score = line.score * kept.sumOf { it.second } / runs.sumOf { it.second })
     }
 
     /** Magnets close to each other share the space between them. */
@@ -227,6 +257,15 @@ public class EdgeSnapper(
 
         /** Everything there is, for single steps. */
         val ANY = Rule(minStrength = 0.03f, minRun = 0f, crowd = 6f, crowdedOut = 0.1f)
+
+        /** Strength of the border of a picture, as clear as a card's. */
+        const val PICTURE_STRENGTH = 0.6f
+
+        /** A line inside a picture must run along this much of it, like the edge of a black bar. */
+        const val MOST_OF_PICTURE = 0.8f
+
+        /** Difference in pixels up to which two positions belong to the same line. */
+        const val SAME_LINE = 3
 
         /** Lines closer than this many dp cannot be told apart, so only the strongest attracts. */
         const val MERGE = 0.3f

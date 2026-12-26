@@ -29,6 +29,19 @@ public class EdgeDetector(internal val image: PixelImage) {
     /** Whether the image had lossy compression. If so, weak boundaries beside strong ones are mostly ripples. */
     internal val compressed: Boolean = looksCompressed(image)
 
+    /** Pictures on a plain background. Takes a moment the first time, see [preparePictures]. */
+    internal val pictures: List<CropRect> by lazy { image.findPictures(compressed).map(::clearest) }
+
+    /** Pictures whose content cannot be anything else. Larger ones may be a background with cards on it. */
+    internal val surePictures: List<CropRect> by lazy {
+        pictures.filter { it.area < image.width.toDouble() * image.height * MOST_OF_SCREEN }
+    }
+
+    /** Looks for pictures in advance, so that the first drag does not have to wait. */
+    public fun preparePictures() {
+        surePictures
+    }
+
     /** Straight boundaries at any angle. Takes a moment the first time, see [prepareLines]. */
     internal val lines: List<ImageLine> by lazy { image.findLines() }
 
@@ -57,6 +70,15 @@ public class EdgeDetector(internal val image: PixelImage) {
         for (position in max(first, 1)..min(last, length - 1)) scan.candidate(position)?.let(result::add)
         if (last == length) result += SnapCandidate(length, 1f)
         return result
+    }
+
+    /** Moves each side by up to [REFINE] pixels to where the boundary is clearest along its whole length. */
+    internal fun clearest(rect: CropRect): CropRect = CropEdge.entries.fold(rect) { result, edge ->
+        val position = result[edge]
+        if (position == 0 || position == if (edge.axis == Axis.VERTICAL) image.width else image.height) return@fold result
+        candidates(edge.axis, position - REFINE..position + REFINE, result.spanAlong(edge))
+            .maxWithOrNull(compareBy({ it.score }, { -abs(it.position - position) }))
+            ?.let { result.moved(edge, it.position, ImageSize(image.width, image.height)) } ?: result
     }
 
     /** Length of the lines along [axis]. */
@@ -365,6 +387,10 @@ public class EdgeDetector(internal val image: PixelImage) {
         /** Shortest accepted run, slightly longer than strokes of common body text. */
         const val MIN_RUN = 48
 
+        const val REFINE = 2
+
+        /** Above this share of the image, a picture is probably a background. */
+        const val MOST_OF_SCREEN = 0.35
         const val DIRECTION_MEMORY = 0.7f
 
         /** Minimum length of a boundary in pixels, weighted by clarity. */

@@ -27,6 +27,7 @@ import java.io.IOException
 import java.nio.file.Files
 import javax.imageio.ImageIO
 import kotlin.math.min
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -200,6 +201,20 @@ class DesktopAppTest {
     }
 
     @Test
+    fun `settings are saved although something else reads the file`() {
+        settings.write("old")
+        // On Windows, an open file like this one cannot be replaced.
+        val reader = File(folder, "settings/saved.txt").inputStream()
+        val release = thread {
+            Thread.sleep(300)
+            reader.close()
+        }
+        settings.write("new")
+        release.join()
+        assertEquals("new", settings.read())
+    }
+
+    @Test
     fun `images on their way are announced and can be cancelled`() = test { controller ->
         waitForIdle()
         runOnUiThread { controller.prepare(1) }
@@ -227,6 +242,7 @@ class DesktopAppTest {
     @Test
     fun `free corners work in a narrow window`() = test(440, 760) { controller ->
         val editor = edit(controller, page("a.png"))
+        runOnUiThread { controller.settings.snap = SnapLevel.STRONG }
         onNodeWithContentDescription("Perspective").performClick()
         drag(editor, Offset(0f, 0f), Offset(60f, 200f))
         // Nothing is visible at that place, so the corner goes to where the title bar meets the image border.
@@ -290,6 +306,7 @@ class DesktopAppTest {
     @Test
     fun `only edges move until corners are turned on`() = test { controller ->
         val editor = edit(controller, page("a.png"))
+        runOnUiThread { controller.settings.snap = SnapLevel.STRONG }
         drag(editor, Offset(300f, 0f), Offset(300f, 40f))
         assertEquals(0, editor.state.crop.top, "nothing to stop at before the title bar ends")
         drag(editor, Offset(4f, 0f), Offset(104f, 200f))

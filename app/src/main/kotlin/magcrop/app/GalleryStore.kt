@@ -92,7 +92,7 @@ private fun ContentResolver.loadImage(uri: Uri): LoadedImage {
 private fun Bitmap.toDetector(): EdgeDetector {
     val pixels = IntArray(width * height)
     getPixels(pixels, 0, width, 0, 0, width, height)
-    return EdgeDetector(PixelImage(width, height, pixels))
+    return EdgeDetector(PixelImage(width, height, pixels)).apply { preparePictures() }
 }
 
 private fun Bitmap.toTiles(): List<Tile> {

@@ -59,7 +59,7 @@ class EditorSettings(private val file: TextFile? = null, private val scope: Coro
     }
 }
 
-private data class Values(val snap: SnapLevel = SnapLevel.STRONG, val loupe: LoupeMode = LoupeMode.MIDDLE, val corners: Boolean = false)
+private data class Values(val snap: SnapLevel = SnapLevel.SOFT, val loupe: LoupeMode = LoupeMode.MIDDLE, val corners: Boolean = false)
 
 /** Uses the default for anything that makes no sense. */
 private fun parseSettings(text: String): Values {

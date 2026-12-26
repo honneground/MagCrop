@@ -138,7 +138,7 @@ private fun Bitmap.toDetector(): EdgeDetector {
     val argb = Bitmap().apply { allocPixels(ImageInfo(this@toDetector.width, this@toDetector.height, ColorType.BGRA_8888, ColorAlphaType.UNPREMUL, ColorSpace.sRGB)) }
     return argb.use {
         check(Image.makeFromBitmap(this).use { image -> image.readPixels(it, 0, 0) }) { "Cannot read the pixels" }
-        EdgeDetector(PixelImage(width, height, it.readInts()))
+        EdgeDetector(PixelImage(width, height, it.readInts())).apply { preparePictures() }
     }
 }
 

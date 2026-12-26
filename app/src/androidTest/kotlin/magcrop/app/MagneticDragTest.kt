@@ -71,6 +71,7 @@ class MagneticDragTest {
 
         val editor = show(bitmap)
         // Strong snapping goes to the nearest boundary from anywhere.
+        instrumentation.runOnMainSync { settings.snap = SnapLevel.STRONG }
         assertEquals(listOf(210, 300, 1200, 45), listOf(CropEdge.TOP to 130, CropEdge.TOP to 262, CropEdge.BOTTOM to 1500, CropEdge.LEFT to 200).map { (edge, release) -> drag(editor, edge, release) })
         instrumentation.runOnMainSync { settings.snap = SnapLevel.SOFT }
         val results = listOf(

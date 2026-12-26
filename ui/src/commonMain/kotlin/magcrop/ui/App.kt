@@ -1,6 +1,7 @@
 package magcrop.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -38,6 +41,14 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
+/** By default, messages have the opposite brightness of the app. In the dark, that dazzles. */
+@Composable
+private fun Message(data: SnackbarData) {
+    val colors = MaterialTheme.colorScheme
+    if (isSystemInDarkTheme()) Snackbar(data, containerColor = colors.secondaryContainer, contentColor = colors.onSecondaryContainer, actionColor = colors.primary)
+    else Snackbar(data)
+}
+
 /** The whole app. [onPick] opens the image picker of the platform, [hint] names another way to add images. */
 @Composable
 fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
@@ -55,7 +66,7 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
     // Texts take a moment to load the first time, so these are ready before they are needed.
     val openingImage = stringResource(Res.string.opening_image)
     val openingImages = stringResource(Res.string.opening_images)
-    Scaffold(snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = snackbarSpace)) }) { insets ->
+    Scaffold(snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = snackbarSpace)) { Message(it) } }) { insets ->
         val inner = Modifier.padding(insets)
         val screen = model.screen
         val opening = (screen as? Screen.Loading)?.let { if (it.count == 1) openingImage else openingImages }

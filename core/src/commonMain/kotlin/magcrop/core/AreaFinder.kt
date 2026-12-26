@@ -10,11 +10,14 @@ import kotlin.math.min
  * Measures on its own, so it can run on another thread than [detector].
  */
 public class AreaFinder(detector: EdgeDetector) {
+    private val pictures = detector.pictures
+    private val surePictures = detector.surePictures
     private val detector = EdgeDetector(detector.image)
     private val size = ImageSize(detector.image.width, detector.image.height)
 
     /**
-     * Returns the smallest area around [point] with a boundary on all four sides, or null if there is none.
+     * Returns the picture at [point], or else the smallest area around it with a boundary on all four sides.
+     * Null if there is none.
      *
      * With [beyond], only areas that contain it and are clearly larger count. Tapping again can then step outwards.
      */
@@ -22,6 +25,13 @@ public class AreaFinder(detector: EdgeDetector) {
         val x = point.x.toInt()
         val y = point.y.toInt()
         if (x !in 0 until size.width || y !in 0 until size.height) return null
+        val picture = pictures.filter { point.x >= it.left && point.x < it.right && point.y >= it.top && point.y < it.bottom }
+            .filter { beyond == null || it.isAround(beyond) }.minByOrNull { it.area }
+        if (picture != null && picture in surePictures && beyond == null) return refine(picture)
+        return listOfNotNull(picture?.let(::refine), findFramed(x, y, beyond)).minByOrNull { it.area }
+    }
+
+    private fun findFramed(x: Int, y: Int, beyond: CropRect?): CropRect? {
         val lefts = sides(Axis.VERTICAL, x, y, before = true)
         val rights = sides(Axis.VERTICAL, x, y, before = false)
         val tops = sides(Axis.HORIZONTAL, y, x, before = true)
@@ -96,18 +106,12 @@ public class AreaFinder(detector: EdgeDetector) {
         other.left - left >= -SAME && other.top - top >= -SAME && right - other.right >= -SAME && bottom - other.bottom >= -SAME &&
             area >= other.area * MIN_GROWTH
 
-    private val CropRect.area get() = (right - left).toFloat() * (bottom - top)
-
     /** Measures again along the final sides, where the boundary may be clearer than near the point. */
-    private fun refine(rect: CropRect): CropRect = CropEdge.entries.fold(rect) { result, edge ->
+    private fun refine(rect: CropRect): CropRect = CropEdge.entries.fold(detector.clearest(rect)) { result, edge ->
         val length = if (edge.axis == Axis.VERTICAL) size.width else size.height
         val position = result[edge]
-        if (position == 0 || position == length) return@fold result
-        val span = result.spanAlong(edge)
-        val better = detector.candidates(edge.axis, position - REFINE..position + REFINE, span)
-            .maxWithOrNull(compareBy({ it.score }, { -abs(it.position - position) }))
-        if (better == null) return@fold result
-        result.moved(edge, detector.withoutBlend(edge.axis, better.position, span, edge.keepsAfter), size)
+        if (position == 0 || position == length) result
+        else result.moved(edge, detector.withoutBlend(edge.axis, position, result.spanAlong(edge), edge.keepsAfter), size)
     }
 
     private companion object {
@@ -125,6 +129,5 @@ public class AreaFinder(detector: EdgeDetector) {
 
         /** Makes an area count as this much larger for each corner where its sides do not meet. */
         const val OPEN_CORNER = 0.5f
-        const val REFINE = 2
     }
 }
