@@ -9,6 +9,18 @@ import kotlin.math.sign
 /** Result of a drag step. [justSnapped] is true only at the moment of snapping, to trigger haptics. */
 public data class DragResult(val position: Int, val snapped: Boolean, val justSnapped: Boolean)
 
+/** How much edges are drawn to boundaries. */
+public enum class SnapLevel {
+    /** Edges rest only on boundaries and image borders, never in between. */
+    STRONG,
+
+    /** Edges follow the finger and are attracted by boundaries close to it. */
+    SOFT,
+
+    /** Edges stop anywhere. */
+    OFF,
+}
+
 /** A boundary that attracts edges. [strength] is up to 1 for a clear line along the whole crop. */
 public data class Magnet(val position: Int, val strength: Float)
 
@@ -43,7 +55,7 @@ internal fun attract(distance: Float, hold: Float, reach: Float): Float = when {
 }
 
 /**
- * The feel of dragging one crop edge. It follows the finger, except close to clear boundaries, which attract it.
+ * The feel of dragging one crop edge, depending on the [SnapLevel].
  *
  * Create a new one for each drag. [start] is the edge's original position, which does not hold it until it has left.
  * [keepsAfter] is true for left and top edges and false for the others, so that half-covered pixels stay outside the crop.
@@ -62,13 +74,63 @@ public class EdgeSnapper(
 
     /**
      * [raw] is the image coordinate under the finger, [pixelsPerDp] the image pixels per dp at the current zoom,
-     * and [span] the range the rectangle covers in the other direction. Does not snap unless [enabled].
+     * and [span] the range the rectangle covers in the other direction. The edge must stay within [limits].
      */
-    public fun drag(raw: Float, pixelsPerDp: Float, span: IntRange, enabled: Boolean = true): DragResult {
-        if (!enabled) {
+    public fun drag(
+        raw: Float,
+        pixelsPerDp: Float,
+        span: IntRange,
+        level: SnapLevel = SnapLevel.SOFT,
+        limits: IntRange = 0..length,
+    ): DragResult = when (level) {
+        SnapLevel.STRONG -> jump(raw, pixelsPerDp, span, limits)
+        SnapLevel.SOFT -> follow(raw, pixelsPerDp, span)
+        SnapLevel.OFF -> {
             held = null
-            return DragResult(raw.roundToInt().coerceIn(0, length), snapped = false, justSnapped = false)
+            DragResult(raw.roundToInt().coerceIn(0, length), snapped = false, justSnapped = false)
         }
+    }
+
+    /** Goes straight to the magnet nearest to the finger. */
+    private fun jump(raw: Float, pixelsPerDp: Float, span: IntRange, limits: IntRange): DragResult {
+        val finger = raw.coerceIn(limits.first.toFloat(), limits.last.toFloat())
+        var within = SEARCH * pixelsPerDp
+        var all: List<Magnet>
+        do {
+            all = magnets(finger, pixelsPerDp, span, within / pixelsPerDp, SnapLevel.STRONG).filter { it.position in limits }
+            within *= 2
+        } while (all.isEmpty() && within < 4 * length)
+        val nearest = all.minByOrNull { abs(it.position - finger) }?.position
+            // Can only happen if the opposite edge leaves no room.
+            ?: return DragResult(start ?: finger.roundToInt(), snapped = false, justSnapped = false)
+        val previous = held?.takeIf { it in limits }
+        // Halfway between two magnets, a trembling finger must not switch back and forth.
+        val stays = previous != null && previous != nearest &&
+            abs(previous - finger) - abs(nearest - finger) < min(STICKY * pixelsPerDp, abs(previous - nearest) / 4f)
+        val position = if (stays) previous else nearest
+        val signals = position != (held ?: start)
+        held = position
+        return DragResult(position, snapped = true, justSnapped = signals)
+    }
+
+    /**
+     * The next boundary after [position] in [direction], which is 1 or -1, or null if there is none within [limits].
+     *
+     * Also finds boundaries that lie too close together to be told apart while dragging.
+     */
+    public fun next(position: Int, direction: Int, span: IntRange, limits: IntRange = 0..length): Int? {
+        var within = SEARCH
+        while (true) {
+            find(position.toFloat(), 1f, span, within, ANY).map { it.position }
+                .filter { (it - position) * direction > 0 && it in limits }
+                .minByOrNull { abs(it - position) }?.let { return it }
+            if (within >= length) return null
+            within *= 2
+        }
+    }
+
+    /** Follows the finger, except close to clear boundaries, which attract the edge. */
+    private fun follow(raw: Float, pixelsPerDp: Float, span: IntRange): DragResult {
         // An edge that was left close to a magnet is where a finger further away would have put it.
         val offset = correction ?: startCorrection(pixelsPerDp, span).also { correction = it }
         val finger = raw + offset
@@ -88,19 +150,36 @@ public class EdgeSnapper(
         return DragResult(position.roundToInt().coerceIn(0, length), snapped, signals)
     }
 
-    /** The magnets around [raw], as far as [within] dp. Only the clearest ones, so that most places are free. */
-    public fun magnets(raw: Float, pixelsPerDp: Float, span: IntRange, within: Float = range.reach): List<Magnet> {
+    /**
+     * The magnets around [raw], as far as [within] dp.
+     *
+     * At the soft level only the clearest ones, so that most places are free. The strong level also needs faint
+     * ones, because an edge could not get to them otherwise.
+     */
+    public fun magnets(raw: Float, pixelsPerDp: Float, span: IntRange, within: Float = range.reach, level: SnapLevel = SnapLevel.SOFT): List<Magnet> {
+        return find(raw, pixelsPerDp, span, within, if (level == SnapLevel.STRONG) FAINT else CLEAR)
+    }
+
+    private fun find(raw: Float, pixelsPerDp: Float, span: IntRange, within: Float, rule: Rule): List<Magnet> {
         val near = max(within, range.reach) * pixelsPerDp
-        val crowd = CROWD * pixelsPerDp
+        val crowd = rule.crowd * pixelsPerDp
         val clear = detector.candidates(axis, (raw - near - crowd).toInt()..(raw + near + crowd).toInt(), coarse(span))
-            .filter { it.score >= MIN_STRENGTH || it.position == 0 || it.position == length }
+            .filter { it.position == 0 || it.position == length || it.score >= rule.minStrength && isLong(it.position, span, rule.minRun) }
         return clear.filter { line ->
             clear.none {
                 val gap = abs(it.position - line.position)
                 val wins = it.score > line.score || it.score == line.score && it.position < line.position
-                it !== line && (gap < MERGE * pixelsPerDp && wins || gap < crowd && line.score < it.score * CROWDED_OUT)
+                it !== line && (gap < MERGE * pixelsPerDp && wins || gap < crowd && line.score < it.score * rule.crowdedOut)
             }
         }.map { Magnet(final(it.position, span), it.score) }.filter { abs(it.position - raw) <= near }
+    }
+
+    /** Whether the line at [position] is unbroken for at least this [share] of the [span]. */
+    private fun isLong(position: Int, span: IntRange, share: Float): Boolean {
+        if (share == 0f) return true
+        val last = min(span.last, detector.crossLength(axis) - 1)
+        val needed = (last - span.first + 1) * share
+        return detector.runs(axis, position).any { min(it.last, last) - max(it.first, span.first) + 1 >= needed }
     }
 
     /** Magnets close to each other share the space between them. */
@@ -132,18 +211,33 @@ public class EdgeSnapper(
     private fun final(position: Int, span: IntRange) =
         if (keepsAfter == null) position else detector.withoutBlend(axis, position, span, keepsAfter)
 
-    private companion object {
-        /** Weakest line that attracts. A faint one must run along much of the crop, a clear one along an eighth. */
-        const val MIN_STRENGTH = 0.12f
+    /**
+     * Which lines become magnets.
+     *
+     * They need [minStrength] and an unbroken part of at least [minRun] of the crop, and give way to a stronger one within [crowd] dp if they only have [crowdedOut] of its strength.
+     */
+    private class Rule(val minStrength: Float, val minRun: Float, val crowd: Float, val crowdedOut: Float)
 
-        /** Within this many dp, much weaker lines give way to a stronger one. */
-        const val CROWD = 12f
-        const val CROWDED_OUT = 0.25f
+    private companion object {
+        /** A faint line must run along much of the crop, a clear one along an eighth. */
+        val CLEAR = Rule(minStrength = 0.12f, minRun = 0f, crowd = 12f, crowdedOut = 0.25f)
+
+        /** Faint lines count, but not the short strokes of icons and text. */
+        val FAINT = Rule(minStrength = 0.03f, minRun = 0.08f, crowd = 6f, crowdedOut = 0.1f)
+
+        /** Everything there is, for single steps. */
+        val ANY = Rule(minStrength = 0.03f, minRun = 0f, crowd = 6f, crowdedOut = 0.1f)
 
         /** Lines closer than this many dp cannot be told apart, so only the strongest attracts. */
         const val MERGE = 0.3f
 
         /** Largest share of the reach in which an edge rests. */
         const val MOST_HOLD = 0.75f
+
+        /** How far to look for the nearest magnet at first, in dp. Doubles until there is one. */
+        const val SEARCH = 32f
+
+        /** Another magnet must be closer by this many dp before a strongly held edge switches to it. */
+        const val STICKY = 1f
     }
 }

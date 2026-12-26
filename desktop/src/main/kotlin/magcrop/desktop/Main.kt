@@ -63,7 +63,10 @@ private val extensions = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif")
 fun main(args: Array<String>) = application {
     val scope = rememberCoroutineScope()
     val store = remember { FileStore(File(picturesFolder(), "MagCrop")) }
-    val controller = remember { CropController(store, SettingsFile(File(settingsFolder(), "saved-crops.txt")), scope) }
+    val controller = remember {
+        val folder = settingsFolder()
+        CropController(store, SettingsFile(File(folder, "saved-crops.txt")), SettingsFile(File(folder, "settings.txt")), scope)
+    }
     val picker = remember { FilePicker(controller, store, scope) }
     LaunchedEffect(Unit) { controller.open(args.map(::File)) }
     Window(
@@ -135,21 +138,22 @@ private class FilePicker(private val controller: CropController, private val sto
     }
 }
 
-/** Escape goes back, arrow keys move the selected edge, by 10 pixels with Shift. */
+/** Escape goes back. Arrow keys move the selected edge like the step buttons, and Shift makes pixel steps ten times larger. */
 internal fun onKey(event: KeyEvent, controller: CropController, onPick: () -> Unit): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
-    val state = (controller.screen as? Screen.Editing)?.editor?.state
+    val editor = (controller.screen as? Screen.Editing)?.editor
+    val state = editor?.state
     val command = event.isCtrlPressed || event.isMetaPressed
-    val step = if (event.isShiftPressed) 10 else 1
     val axis = state?.selected?.axis
+    fun move(direction: Int) = editor?.step(direction, controller.settings.snap, if (event.isShiftPressed) 10 else 1)
     when {
         command && event.key == Key.O -> onPick()
         command && event.key == Key.Z && state != null -> state.undo()
         event.key == Key.Escape && controller.screen != Screen.Start -> controller.back()
-        event.key == Key.DirectionLeft && axis == Axis.VERTICAL -> state.nudge(-step)
-        event.key == Key.DirectionRight && axis == Axis.VERTICAL -> state.nudge(step)
-        event.key == Key.DirectionUp && axis == Axis.HORIZONTAL -> state.nudge(-step)
-        event.key == Key.DirectionDown && axis == Axis.HORIZONTAL -> state.nudge(step)
+        event.key == Key.DirectionLeft && axis == Axis.VERTICAL -> move(-1)
+        event.key == Key.DirectionRight && axis == Axis.VERTICAL -> move(1)
+        event.key == Key.DirectionUp && axis == Axis.HORIZONTAL -> move(-1)
+        event.key == Key.DirectionDown && axis == Axis.HORIZONTAL -> move(1)
         else -> return false
     }
     return true

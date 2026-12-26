@@ -38,8 +38,10 @@ import magcrop.core.CropEdge
 import magcrop.core.CropQuad
 import magcrop.core.CropRect
 import magcrop.core.ImageSize
+import magcrop.core.SnapLevel
 import magcrop.ui.CropController
 import magcrop.ui.Editor
+import magcrop.ui.LoupeMode
 import magcrop.ui.Screen
 
 @OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
@@ -48,6 +50,7 @@ class DesktopAppTest {
     private val results = File(folder, "results")
     private val store = FileStore(results)
     private val settings = SettingsFile(File(folder, "settings/saved.txt"))
+    private val preferences = SettingsFile(File(folder, "settings/preferences.txt"))
 
     @AfterTest
     fun cleanUp() {
@@ -70,7 +73,7 @@ class DesktopAppTest {
 
     private fun test(width: Int = 1100, height: Int = 760, block: DesktopComposeUiTest.(CropController) -> Unit) =
         runDesktopComposeUiTest(width, height) {
-            val controller = CropController(store, settings, CoroutineScope(Dispatchers.Swing))
+            val controller = CropController(store, settings, preferences, CoroutineScope(Dispatchers.Swing))
             setContent { MagCrop(controller, store) {} }
             block(controller)
         }
@@ -204,7 +207,7 @@ class DesktopAppTest {
     @Test
     fun `free corners work in a narrow window`() = test(440, 760) { controller ->
         val editor = edit(controller, page("a.png"))
-        onNodeWithContentDescription("Free corners").performClick()
+        onNodeWithContentDescription("Perspective").performClick()
         drag(editor, Offset(0f, 0f), Offset(60f, 200f))
         assertTrue(editor.state.quad!!.corners[0].x > 40, "${editor.state.quad}")
         onNodeWithContentDescription("Straighten").assertExists()
@@ -214,7 +217,7 @@ class DesktopAppTest {
     @Test
     fun `the mouse wheel zooms for finer dragging`() = test { controller ->
         val editor = edit(controller, page("a.png"))
-        runOnUiThread { editor.session.snapEnabled = false }
+        runOnUiThread { controller.settings.snap = SnapLevel.OFF }
         drag(editor, Offset(300f, 0f), Offset(300f, 300f))
         val whole = editor.state.crop.top
         runOnUiThread { editor.state.undo() }
@@ -230,8 +233,44 @@ class DesktopAppTest {
     }
 
     @Test
+    fun `only edges move until corners are turned on`() = test { controller ->
+        val editor = edit(controller, page("a.png"))
+        drag(editor, Offset(300f, 0f), Offset(300f, 40f))
+        assertEquals(0, editor.state.crop.top, "nothing to stop at before the title bar ends")
+        drag(editor, Offset(4f, 0f), Offset(104f, 200f))
+        assertEquals(CropRect(0, 120, 600, 1000), editor.state.crop)
+        onNodeWithContentDescription("Next edge down").performClick()
+        assertEquals(910, editor.state.crop.top)
+        onNodeWithContentDescription("Next edge up").performClick()
+        assertEquals(120, editor.state.crop.top)
+
+        onNodeWithContentDescription("Snapping").performClick()
+        picture("levels")
+        onNode(hasText("Off") and hasClickAction()).performClick()
+        onNodeWithContentDescription("Loupe").performClick()
+        picture("loupe")
+        onNode(hasText("At your finger") and hasClickAction()).performClick()
+        onNodeWithContentDescription("Drag corners").performClick()
+        drag(editor, Offset(0f, 120f), Offset(100f, 200f))
+        assertEquals(100 to 200, editor.state.crop.left to editor.state.crop.top)
+        picture("corners")
+        waitUntil(timeoutMillis = 10_000) { preferences.read() == "OFF FINGER true" }
+    }
+
+    @Test
+    fun `settings are read at the start and damaged ones are ignored`() {
+        preferences.write("SOFT nonsense true")
+        test { controller ->
+            waitUntil(timeoutMillis = 10_000) { controller.settings.snap == SnapLevel.SOFT }
+            assertEquals(LoupeMode.MIDDLE, controller.settings.loupe)
+            assertTrue(controller.settings.corners)
+        }
+    }
+
+    @Test
     fun `keys move the selected edge, undo and go back`() = test { controller ->
         val editor = edit(controller, page("a.png"))
+        controller.settings.snap = SnapLevel.SOFT
         var picks = 0
         fun press(key: Key, shift: Boolean = false, ctrl: Boolean = false) = runOnUiThread {
             onKey(KeyEvent(key, KeyEventType.KeyDown, isShiftPressed = shift, isCtrlPressed = ctrl), controller) { picks++ }

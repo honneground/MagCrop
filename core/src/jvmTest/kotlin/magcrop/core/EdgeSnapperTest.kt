@@ -123,9 +123,37 @@ class EdgeSnapperTest {
     fun `stops anywhere inside the image when snapping is off`() {
         val snapper = snapper()
         snapper.drag(300f, 1f, span)
-        assertEquals(DragResult(301, snapped = false, justSnapped = false), snapper.drag(301f, 1f, span, enabled = false))
-        assertEquals(0, snapper.drag(-50f, 1f, span, enabled = false).position)
+        assertEquals(DragResult(301, snapped = false, justSnapped = false), snapper.drag(301f, 1f, span, level = SnapLevel.OFF))
+        assertEquals(0, snapper.drag(-50f, 1f, span, level = SnapLevel.OFF).position)
         assertEquals(600, snapper.drag(900f, 1f, span).position)
+    }
+
+    @Test
+    fun `strong snapping rests only on boundaries`() {
+        val snapper = EdgeSnapper(detector, Axis.VERTICAL, 600, start = 0)
+        val positions = (0..2400).map { snapper.drag(it / 4f, 1f, span, SnapLevel.STRONG) }
+        assertTrue(positions.all { it.snapped })
+        // Every boundary in order, each signalled once, and changing over halfway between them.
+        assertEquals(listOf(0, 300, 330, 600), positions.map { it.position }.distinct())
+        assertEquals(listOf(300, 330, 600), positions.filter { it.justSnapped }.map { it.position })
+        assertEquals(150, positions.indexOfFirst { it.position == 300 } / 4)
+    }
+
+    @Test
+    fun `strong snapping does not flicker halfway and respects the opposite edge`() {
+        val snapper = EdgeSnapper(detector, Axis.VERTICAL, 600)
+        snapper.drag(310f, 1f, span, SnapLevel.STRONG)
+        assertEquals(List(10) { 300 }, List(10) { snapper.drag(if (it % 2 == 0) 315.2f else 314.8f, 1f, span, SnapLevel.STRONG).position })
+        assertEquals(330, snapper.drag(316f, 1f, span, SnapLevel.STRONG).position)
+        assertEquals(300, snapper.drag(500f, 1f, span, SnapLevel.STRONG, limits = 0 until 320).position)
+    }
+
+    @Test
+    fun `steps go to the next boundary`() {
+        val snapper = EdgeSnapper(detector, Axis.VERTICAL, 600)
+        assertEquals(listOf(300, 330, 600, null), listOf(0, 310, 330, 600).map { snapper.next(it, 1, span) })
+        assertEquals(listOf(330, 300, 0, null), listOf(600, 330, 300, 0).map { snapper.next(it, -1, span) })
+        assertEquals(null, snapper.next(300, 1, span, limits = 0 until 320))
     }
 
     @Test

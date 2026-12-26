@@ -4,6 +4,7 @@ import magcrop.core.Axis
 import magcrop.core.EdgeDetector
 import magcrop.core.EdgeSnapper
 import magcrop.core.PixelImage
+import magcrop.core.SnapLevel
 import java.awt.Color
 import java.awt.Font
 import java.awt.RenderingHints
@@ -77,7 +78,7 @@ fun main(args: Array<String>) {
     (labels.map { it.file } - files.map { it.name }.toSet()).distinct().forEach { println("Labels refer to a missing image: $it") }
 
     val tallies = VARIANTS.flatMap { 
-        listOf(Tally("${it.name}, frame"), Tally("${it.name}, full"), Tally("${it.name}, frame, dragged"), Tally("${it.name}, full, dragged"))
+        listOf(Tally("${it.name}, frame"), Tally("${it.name}, full"), Tally("${it.name}, frame, dragged"), Tally("${it.name}, full, dragged"), Tally("${it.name}, frame, strong"), Tally("${it.name}, full, strong"))
     }
     val lines = files.parallelStream().map { file -> check(file, labels.filter { it.file == file.name }, output, tallies) }
     lines.toList().forEach(::println)
@@ -102,8 +103,9 @@ private fun check(file: File, labels: List<Label>, output: File, tallies: List<T
             val length = if (edge.axis == Axis.VERTICAL) pixels.width else pixels.height
             val full = 0 until if (edge.axis == Axis.VERTICAL) pixels.height else pixels.width
             for ((j, span) in listOf(edge.span ?: full, full).withIndex()) {
-                measure(detector, edge, edges, length, span, tallies[4 * i + j]) { detector.snap(edge.axis, it, SNAP_RADIUS, span)?.position }
-                measure(detector, edge, edges, length, span, tallies[4 * i + j + 2]) { drag(detector, edge, length, it, span, pixelsPerDp) }
+                measure(detector, edge, edges, length, span, tallies[6 * i + j]) { detector.snap(edge.axis, it, SNAP_RADIUS, span)?.position }
+                measure(detector, edge, edges, length, span, tallies[6 * i + j + 2]) { drag(detector, edge, length, it, span, pixelsPerDp, SnapLevel.SOFT) }
+                measure(detector, edge, edges, length, span, tallies[6 * i + j + 4]) { drag(detector, edge, length, it, span, pixelsPerDp, SnapLevel.STRONG) }
             }
         }
     }
@@ -133,11 +135,11 @@ private fun measure(detector: EdgeDetector, edge: Label, all: List<Label>, lengt
 }
 
 /** Drags an edge from the nearer image border to [raw], as a finger would with the whole image on screen. */
-private fun drag(detector: EdgeDetector, edge: Label, length: Int, raw: Float, span: IntRange, pixelsPerDp: Float): Int {
+private fun drag(detector: EdgeDetector, edge: Label, length: Int, raw: Float, span: IntRange, pixelsPerDp: Float, level: SnapLevel): Int {
     val start = if (edge.position > length / 2) length else 0
     val snapper = EdgeSnapper(detector, edge.axis, length, start, keepsAfter = start == 0)
     val steps = maxOf(1, (abs(raw - start) / 12).toInt())
-    return (1..steps).map { snapper.drag(start + (raw - start) * it / steps, pixelsPerDp, span) }.last().position
+    return (1..steps).map { snapper.drag(start + (raw - start) * it / steps, pixelsPerDp, span, level) }.last().position
 }
 
 private fun Label.scaled(factor: Double) = copy(

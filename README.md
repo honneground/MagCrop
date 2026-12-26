@@ -2,10 +2,11 @@
 
 An image cropper for Android and desktop with magnetic edges, tuned for screenshots. Drag close to a boundary in the image and the crop snaps to it, then apply the same crop to many images at once.
 
-- **Magnetic edges**: edges and corners snap to boundaries in the image, with a loupe and single-pixel buttons for the rest.
+- **Magnetic edges**: by default, edges stop only at boundaries detected in the image. Two softer levels allow every position.
+- **Loupe**: shows the middle of the edge you drag, or the part at your finger.
 - **Tap to select**: a tap selects the card, picture or list row around it, and tapping again steps outwards.
 - **Batches**: decide on the first image and all others reuse its crop. "Snap each" looks up the edges again in every image instead, and lists unclear ones for review.
-- **Free corners**: crop tilted or skewed content, such as a photographed page. Corners snap to slanted lines and the result is straightened into a rectangle.
+- **Perspective**: crop tilted or skewed content, such as a photographed page. Corners snap to slanted lines and the result is straightened into a rectangle.
 - **Saved crops**: keep frequently used crops and apply them to other images of the same size.
 - **Phones, tablets and desktop**: controls move beside the image in wide windows.
 
@@ -33,7 +34,7 @@ Open images with the button, by dropping files or folders onto the window, or by
 
 ## Known limitations
 
-- "Snap each" works with upright crops only, not with free corners.
+- "Snap each" works with upright crops only, not in perspective mode.
 - The system photo picker does not reveal original file names, so results picked inside the app are named by capture time, for example `20261225_234800_crop.png`. Images shared to MagCrop from a gallery keep their names.
 - Keep the app in the foreground during a batch. The system may interrupt it if it stays in the background too long.
 - Formats that cannot be written directly, such as HEIC on Android and GIF or BMP on desktop, are saved as PNG. The desktop version cannot open HEIC.

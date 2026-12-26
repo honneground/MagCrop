@@ -28,10 +28,12 @@ import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.ImageSize
 import magcrop.core.Point
+import magcrop.core.SnapLevel
 import magcrop.core.get
 import magcrop.ui.BatchItem
 import magcrop.ui.CropCanvas
 import magcrop.ui.Editor
+import magcrop.ui.EditorSettings
 import magcrop.ui.MagCropTheme
 import magcrop.ui.Session
 import org.junit.After
@@ -44,6 +46,8 @@ class MagneticDragTest {
     private val activity = instrumentation.startActivitySync(
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
     ) as MainActivity
+
+    private val settings = EditorSettings()
 
     @After
     fun close() = instrumentation.runOnMainSync { activity.finish() }
@@ -66,6 +70,9 @@ class MagneticDragTest {
         box(0xFF24292F, 90f, 400f, 180f, 490f)
 
         val editor = show(bitmap)
+        // Strong snapping goes to the nearest boundary from anywhere.
+        assertEquals(listOf(210, 300, 1200, 45), listOf(CropEdge.TOP to 130, CropEdge.TOP to 262, CropEdge.BOTTOM to 1500, CropEdge.LEFT to 200).map { (edge, release) -> drag(editor, edge, release) })
+        instrumentation.runOnMainSync { settings.snap = SnapLevel.SOFT }
         val results = listOf(
             CropEdge.TOP to 216, CropEdge.TOP to 297, CropEdge.TOP to 308, CropEdge.TOP to 696, CropEdge.TOP to 707,
             CropEdge.BOTTOM to 1207, CropEdge.LEFT to 38, CropEdge.LEFT to 50, CropEdge.RIGHT to 1043,
@@ -106,7 +113,7 @@ class MagneticDragTest {
             activity.setContent {
                 MagCropTheme {
                     val size = with(LocalDensity.current) { WIDTH.toDp() to HEIGHT.toDp() }
-                    Box(Modifier.fillMaxSize()) { CropCanvas(editor, Modifier.offset { IntOffset(LEFT, TOP) }.requiredSize(size.first, size.second)) }
+                    Box(Modifier.fillMaxSize()) { CropCanvas(editor, settings, Modifier.offset { IntOffset(LEFT, TOP) }.requiredSize(size.first, size.second)) }
                 }
             }
         }

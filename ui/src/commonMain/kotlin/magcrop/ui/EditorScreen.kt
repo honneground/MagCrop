@@ -3,6 +3,7 @@ package magcrop.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.FilledTonalToggleButton
@@ -50,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,8 +64,10 @@ import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.CropQuad
 import magcrop.core.CropShape
+import magcrop.core.SnapLevel
 import magcrop.core.get
 import magcrop.ui.resources.*
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -73,6 +79,7 @@ private const val MAX_TILT = 45f
 @Composable
 fun EditorScreen(
     editor: Editor,
+    settings: EditorSettings,
     saved: SavedCrops,
     saving: Boolean,
     onClose: () -> Unit,
@@ -85,6 +92,7 @@ fun EditorScreen(
     val canvas = @Composable { canvasModifier: Modifier ->
         CropCanvas(
             editor,
+            settings,
             canvasModifier.clip(MaterialTheme.shapes.extraLarge).background(MaterialTheme.colorScheme.surfaceContainerHighest),
         )
     }
@@ -95,7 +103,7 @@ fun EditorScreen(
                 Column(Modifier.width(SidePaneWidth).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                     EditorBar(editor, saved, onClose)
                     if (editor.isBatch) BatchGrid(editor, plan, onSelect, Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-                    EditorActions(editor, plan, saving, onExport)
+                    EditorActions(editor, settings, plan, saving, onExport)
                 }
             }
         } else {
@@ -103,7 +111,7 @@ fun EditorScreen(
                 EditorBar(editor, saved, onClose)
                 canvas(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
                 if (editor.isBatch) BatchStrip(editor, plan, onSelect)
-                EditorActions(editor, plan, saving, onExport)
+                EditorActions(editor, settings, plan, saving, onExport)
             }
         }
     }
@@ -127,6 +135,9 @@ private fun EditorBar(editor: Editor, saved: SavedCrops, onClose: () -> Unit) {
         },
         actions = {
             SavedCropsMenu(editor, saved)
+            FilledTonalIconToggleButton(editor.state.quad != null, editor.state::setFree, IconButtonDefaults.toggleableShapes()) {
+                Icon(painterResource(Res.drawable.ic_free), stringResource(Res.string.free_corners))
+            }
             FilledTonalIconButton(editor.state::undo, IconButtonDefaults.shapes(), enabled = editor.state.canUndo) {
                 Icon(painterResource(Res.drawable.ic_undo), stringResource(Res.string.undo))
             }
@@ -138,10 +149,10 @@ private fun EditorBar(editor: Editor, saved: SavedCrops, onClose: () -> Unit) {
 }
 
 @Composable
-private fun EditorActions(editor: Editor, plan: List<Pair<BatchItem, CropShape?>>, saving: Boolean, onExport: () -> Unit) {
+private fun EditorActions(editor: Editor, settings: EditorSettings, plan: List<Pair<BatchItem, CropShape?>>, saving: Boolean, onExport: () -> Unit) {
     Column(Modifier.widthIn(max = MaxActionWidth).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
         editor.state.quad?.let { TiltSlider(editor.state, it) }
-        EdgeToolbar(editor)
+        EdgeToolbar(editor, settings)
         val count = plan.count { it.second != null }
         PrimaryAction(
             when {
@@ -240,30 +251,98 @@ private fun BatchThumbnail(item: BatchItem, current: Boolean, included: Boolean,
     )
 }
 
-/** Turns snapping and free corners on or off, and makes the smallest possible changes. */
+/** Sets how edges snap, what the loupe shows and whether corners move, and makes the smallest possible changes. */
 @Composable
-private fun EdgeToolbar(editor: Editor) {
+private fun EdgeToolbar(editor: Editor, settings: EditorSettings) {
     val state = editor.state
-    val session = editor.session
     HorizontalFloatingToolbar(expanded = true) {
-        FilledTonalIconToggleButton(session.snapEnabled, { session.snapEnabled = it }, IconButtonDefaults.toggleableShapes()) {
-            Icon(painterResource(Res.drawable.ic_magnet), stringResource(Res.string.snap))
-        }
-        FilledTonalIconToggleButton(state.quad != null, state::setFree, IconButtonDefaults.toggleableShapes()) {
-            Icon(painterResource(Res.drawable.ic_free), stringResource(Res.string.free_corners))
+        ChoiceMenu(
+            Res.string.snap,
+            when (settings.snap) {
+                SnapLevel.STRONG -> Res.drawable.ic_magnet_strong
+                SnapLevel.SOFT -> Res.drawable.ic_magnet
+                SnapLevel.OFF -> Res.drawable.ic_magnet_off
+            },
+            settings.snap != SnapLevel.OFF,
+            listOf(
+                Choice(SnapLevel.STRONG, Res.string.snap_strong, Res.string.snap_strong_hint),
+                Choice(SnapLevel.SOFT, Res.string.snap_soft, Res.string.snap_soft_hint),
+                Choice(SnapLevel.OFF, Res.string.snap_off, Res.string.snap_off_hint),
+            ),
+            settings.snap,
+        ) { settings.snap = it }
+        ChoiceMenu(
+            Res.string.loupe,
+            Res.drawable.ic_loupe,
+            settings.loupe == LoupeMode.FINGER,
+            listOf(
+                Choice(LoupeMode.MIDDLE, Res.string.loupe_middle, Res.string.loupe_middle_hint),
+                Choice(LoupeMode.FINGER, Res.string.loupe_finger, Res.string.loupe_finger_hint),
+            ),
+            settings.loupe,
+        ) { settings.loupe = it }
+        // Free corners can always be dragged, so there is nothing to choose.
+        val isFree = state.quad != null
+        FilledTonalIconToggleButton(settings.corners || isFree, { settings.corners = it }, IconButtonDefaults.toggleableShapes(), enabled = !isFree) {
+            Icon(painterResource(Res.drawable.ic_corners), stringResource(Res.string.drag_corners))
         }
         Spacer(Modifier.width(8.dp))
         val quad = state.quad
-        if (quad != null) TiltButtons(state, quad) else EdgeButtons(state)
+        if (quad != null) TiltButtons(state, quad) else EdgeButtons(editor, settings.snap)
     }
 }
 
-/** Moves the selected edge pixel by pixel. */
+private class Choice<T>(val value: T, val title: StringResource, val hint: StringResource)
+
+/** A button that opens a menu to pick one of several [choices]. It is highlighted while [active]. */
 @Composable
-private fun RowScope.EdgeButtons(state: CropState) {
+private fun <T> ChoiceMenu(label: StringResource, icon: DrawableResource, active: Boolean, choices: List<Choice<T>>, current: T, onChoose: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilledTonalIconToggleButton(active, { open = true }, IconButtonDefaults.toggleableShapes()) {
+            Icon(painterResource(icon), stringResource(label))
+        }
+        DropdownMenu(open, { open = false }, shape = MaterialTheme.shapes.large) {
+            for (choice in choices) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(stringResource(choice.title))
+                            Text(
+                                stringResource(choice.hint),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    },
+                    onClick = {
+                        onChoose(choice.value)
+                        open = false
+                    },
+                    modifier = Modifier.semantics { selected = choice.value == current },
+                    leadingIcon = { if (choice.value == current) Icon(painterResource(Res.drawable.ic_check), null) else Spacer(Modifier.size(24.dp)) },
+                )
+            }
+        }
+    }
+}
+
+/** Moves the selected edge to the next boundary when snapping is strong, and pixel by pixel otherwise. */
+@Composable
+private fun RowScope.EdgeButtons(editor: Editor, level: SnapLevel) {
+    val state = editor.state
+    val strong = level == SnapLevel.STRONG
     val edge = state.selected
     val sideways = edge == null || edge.axis == Axis.VERTICAL
-    StepButton(if (sideways) Res.string.nudge_left else Res.string.nudge_up, if (sideways) 0f else 90f, edge != null) { state.nudge(-1) }
+    val back = when {
+        strong -> if (sideways) Res.string.next_left else Res.string.next_up
+        else -> if (sideways) Res.string.nudge_left else Res.string.nudge_up
+    }
+    val forward = when {
+        strong -> if (sideways) Res.string.next_right else Res.string.next_down
+        else -> if (sideways) Res.string.nudge_right else Res.string.nudge_down
+    }
+    StepButton(back, if (sideways) 0f else 90f, edge != null) { editor.step(-1, level) }
     ToolbarLabel(
         when (edge) {
             null -> stringResource(Res.string.select_edge)
@@ -273,7 +352,7 @@ private fun RowScope.EdgeButtons(state: CropState) {
             CropEdge.BOTTOM -> stringResource(Res.string.edge_bottom, state.crop[edge])
         },
     )
-    StepButton(if (sideways) Res.string.nudge_right else Res.string.nudge_down, if (sideways) 180f else 270f, edge != null) { state.nudge(1) }
+    StepButton(forward, if (sideways) 180f else 270f, edge != null) { editor.step(1, level) }
 }
 
 /** Turns the crop by a tenth of a degree. */
@@ -288,7 +367,7 @@ private fun RowScope.TiltButtons(state: CropState, quad: CropQuad) {
 @Composable
 private fun RowScope.ToolbarLabel(text: String) = Text(
     text,
-    Modifier.align(Alignment.CenterVertically).widthIn(min = 96.dp),
+    Modifier.align(Alignment.CenterVertically).width(72.dp),
     style = MaterialTheme.typography.labelLargeEmphasized,
     textAlign = TextAlign.Center,
 )

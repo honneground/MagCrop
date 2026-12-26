@@ -1,5 +1,5 @@
 <resources>
     <!-- Shown while the app starts, before the Compose theme takes over. -->
     <color name="background">#FEF7FF</color>
-    <color name="icon_background">#111315</color>
+    <color name="icon_background">#5B4397</color>
 </resources>

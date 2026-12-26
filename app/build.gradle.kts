@@ -14,7 +14,7 @@ android {
         applicationId = "io.github.honneground.magcrop"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
+        versionCode = 8
         versionName = providers.gradleProperty("magcrop.version").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

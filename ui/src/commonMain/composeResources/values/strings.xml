@@ -19,8 +19,20 @@
 
     <string name="close">Close</string>
     <string name="undo">Undo</string>
-    <string name="snap">Snap to edges</string>
-    <string name="free_corners">Free corners</string>
+    <string name="snap">Snapping</string>
+    <string name="snap_strong">Strong</string>
+    <string name="snap_strong_hint">Stops only at detected edges</string>
+    <string name="snap_soft">Soft</string>
+    <string name="snap_soft_hint">Moves freely, pulls near edges</string>
+    <string name="snap_off">Off</string>
+    <string name="snap_off_hint">Stops anywhere</string>
+    <string name="loupe">Loupe</string>
+    <string name="loupe_middle">Middle of the edge</string>
+    <string name="loupe_middle_hint">Stays still while you drag</string>
+    <string name="loupe_finger">At your finger</string>
+    <string name="loupe_finger_hint">Follows along the edge</string>
+    <string name="drag_corners">Drag corners</string>
+    <string name="free_corners">Perspective</string>
     <string name="straighten">Straighten</string>
     <string name="tilt">Tilt %1$s°</string>
     <string name="turn_left">Turn 0.1° left</string>
@@ -44,6 +56,10 @@
     <string name="edge_top">Top %1$d</string>
     <string name="edge_right">Right %1$d</string>
     <string name="edge_bottom">Bottom %1$d</string>
+    <string name="next_left">Next edge to the left</string>
+    <string name="next_right">Next edge to the right</string>
+    <string name="next_up">Next edge up</string>
+    <string name="next_down">Next edge down</string>
     <string name="nudge_left">Move 1 pixel left</string>
     <string name="nudge_right">Move 1 pixel right</string>
     <string name="nudge_up">Move 1 pixel up</string>

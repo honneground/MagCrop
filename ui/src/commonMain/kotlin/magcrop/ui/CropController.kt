@@ -29,7 +29,7 @@ sealed interface Screen {
 }
 
 /** The state of the app and everything the user can do. Call it from the main thread only. */
-class CropController(private val store: ImageStore, savedCrops: TextFile, private val scope: CoroutineScope) {
+class CropController(private val store: ImageStore, savedCrops: TextFile, settingsFile: TextFile, private val scope: CoroutineScope) {
     var screen by mutableStateOf<Screen>(Screen.Start)
         private set
     var saving by mutableStateOf(false)
@@ -39,6 +39,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, privat
         store.warn("Could not access the saved crops", it)
         notice = Notice(Res.string.saved_crops_failed)
     }
+    val settings = EditorSettings(settingsFile, scope) { store.warn("Could not access the settings", it) }
     private var session: Session? = null
     private var loadJob: Job? = null
 

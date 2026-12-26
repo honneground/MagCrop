@@ -7,16 +7,21 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import magcrop.core.AreaFinder
+import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.CropQuad
 import magcrop.core.CropRect
 import magcrop.core.CropShape
 import magcrop.core.EdgeMemory
+import magcrop.core.EdgeSnapper
 import magcrop.core.ImageSize
+import magcrop.core.MagnetRange
 import magcrop.core.Point
+import magcrop.core.SnapLevel
 import magcrop.core.get
 import magcrop.core.moved
 import magcrop.core.planBatch
+import magcrop.core.spanAlong
 import magcrop.core.toQuad
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -105,10 +110,11 @@ class CropState(private val size: ImageSize, initial: CropShape? = null) {
         if (before != shape) history += before
     }
 
-    fun nudge(delta: Int) {
+    /** Moves the selected edge to [position]. */
+    fun place(position: Int) {
         val edge = selected ?: return
         val before = shape
-        move(edge, crop[edge] + delta)
+        move(edge, position)
         commit(before)
     }
 
@@ -121,7 +127,6 @@ class CropState(private val size: ImageSize, initial: CropShape? = null) {
 /** All images picked together and the crop decisions made so far. */
 class Session(val items: List<BatchItem>) {
     private val states = HashMap<ImageSize, CropState>()
-    var snapEnabled by mutableStateOf(true)
 
     /** Whether the edges snap again in every image instead of reusing the exact coordinates. */
     var snapEach by mutableStateOf(false)
@@ -161,6 +166,29 @@ class Editor(val session: Session, val item: BatchItem, val image: LoadedImage, 
         lastArea = found
         state.apply(found)
         return true
+    }
+
+    /** Moves the selected edge in [direction], which is 1 or -1: to the next boundary at the strong level, or by some [pixels]. */
+    fun step(direction: Int, level: SnapLevel, pixels: Int = 1) {
+        val edge = state.selected ?: return
+        val crop = state.crop
+        val target = if (level == SnapLevel.STRONG) {
+            snapper(edge).next(crop[edge], direction, crop.spanAlong(edge), limits(edge)) ?: return
+        } else {
+            crop[edge] + direction * pixels
+        }
+        state.place(target)
+    }
+
+    fun snapper(edge: CropEdge, start: Int? = null, range: MagnetRange = MagnetRange.Touch) =
+        EdgeSnapper(image.detector, edge.axis, if (edge.axis == Axis.VERTICAL) image.size.width else image.size.height, start, edge.keepsAfter, range)
+
+    /** Where [edge] can be without passing the opposite one. */
+    fun limits(edge: CropEdge): IntRange = when (edge) {
+        CropEdge.LEFT -> 0 until state.crop.right
+        CropEdge.TOP -> 0 until state.crop.bottom
+        CropEdge.RIGHT -> state.crop.left + 1..image.size.width
+        CropEdge.BOTTOM -> state.crop.top + 1..image.size.height
     }
 
     private fun CropRect.contains(point: Point) = point.x >= left && point.x < right && point.y >= top && point.y < bottom

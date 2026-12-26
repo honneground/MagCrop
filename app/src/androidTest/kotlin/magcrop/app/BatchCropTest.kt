@@ -45,11 +45,13 @@ class BatchCropTest {
     private val resolver = instrumentation.targetContext.contentResolver
     private val created = ArrayList<Uri>()
     private val settings = File(instrumentation.targetContext.cacheDir, "saved-crops-test.txt")
-    private val model = onMain { CropController(GalleryStore(resolver), PrivateFile(settings), MainScope()) }
+    private val preferences = File(instrumentation.targetContext.cacheDir, "settings-test.txt")
+    private val model = onMain { CropController(GalleryStore(resolver), PrivateFile(settings), PrivateFile(preferences), MainScope()) }
 
     @After
     fun cleanUp() {
         settings.delete()
+        preferences.delete()
         val session = when (val screen = model.screen) {
             is Screen.Finished -> screen.session
             is Screen.Editing -> screen.editor.session
@@ -218,7 +220,7 @@ class BatchCropTest {
         val crop = SavedCrop(ImageSize(300, 600), CropRect(0, 40, 300, 560))
         onMain { model.saved.add(crop) }
         await("the file") { PrivateFile(settings).read() == "300 600 0 40 300 560" }
-        val restarted = onMain { CropController(GalleryStore(resolver), PrivateFile(settings), MainScope()) }
+        val restarted = onMain { CropController(GalleryStore(resolver), PrivateFile(settings), PrivateFile(preferences), MainScope()) }
         await("the saved crop") { restarted.saved.forSize(crop.size) == listOf(crop) }
     }
 

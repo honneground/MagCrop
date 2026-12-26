@@ -41,7 +41,7 @@ class PrivateFile(file: File) : TextFile {
 /** Keeps the app's state while the activity is recreated, for example after rotating the screen. */
 class CropViewModel(application: Application) : AndroidViewModel(application) {
     val store = GalleryStore(application.contentResolver)
-    val controller = CropController(store, PrivateFile(File(application.filesDir, "saved-crops.txt")), viewModelScope)
+    val controller = CropController(store, PrivateFile(File(application.filesDir, "saved-crops.txt")), PrivateFile(File(application.filesDir, "settings.txt")), viewModelScope)
 }
 
 class MainActivity : ComponentActivity() {

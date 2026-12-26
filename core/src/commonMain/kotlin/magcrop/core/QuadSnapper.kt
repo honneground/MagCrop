@@ -40,16 +40,18 @@ public class QuadSnapper(
     private var departed = false
 
     /** [shift] is how far the finger has moved in image pixels, [pixelsPerDp] the image pixels per dp at the current zoom. */
-    public fun drag(shift: Point, pixelsPerDp: Float, enabled: Boolean = true): QuadDrag {
+    public fun drag(shift: Point, pixelsPerDp: Float, level: SnapLevel = SnapLevel.SOFT): QuadDrag {
         val free = move(shift)
         if (free != null) last = free
-        if (!enabled || free == null) {
+        if (level == SnapLevel.OFF || free == null) {
             held = null
             return QuadDrag(last, snapped = false, justSnapped = false)
         }
         // A corner has to be aimed at in two directions at once, so lines hold twice as far out.
-        val hold = 2 * range.hold * pixelsPerDp
-        val reach = (range.reach + range.hold) * pixelsPerDp
+        // Slanted lines cannot be listed in advance, so even the strong level only pulls from further away.
+        val strength = if (level == SnapLevel.STRONG) STRONGER else 1f
+        val hold = 2 * range.hold * strength * pixelsPerDp
+        val reach = (range.reach + range.hold) * strength * pixelsPerDp
         if (distance(free, start) > reach) departed = true
         val previous = held
         val found = snap(free, reach)
@@ -161,6 +163,9 @@ public class QuadSnapper(
     private companion object {
         /** Differences up to this many pixels are measuring errors. */
         const val SAME_PLACE = 1.5f
+
+        /** How much further lines pull at the strong level. */
+        const val STRONGER = 1.5f
 
         /** Shortest part of a side to look at. */
         const val MIN_SIDE = 80f
