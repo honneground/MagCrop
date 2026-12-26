@@ -15,6 +15,9 @@ import kotlin.math.min
  */
 public data class SnapCandidate(val position: Int, val score: Float)
 
+/** Where an edge should snap to. [pull] is the strength of the boundary, up to 1, and scales its reach. */
+public data class SnapTarget(val position: Int, val pull: Float)
+
 /**
  * Finds horizontal and vertical boundaries in screenshots.
  *
@@ -119,20 +122,22 @@ public class EdgeDetector(private val image: PixelImage) {
     }
 
     /**
-     * Returns the best position to snap to within [radius] pixels of [raw], or null if there is none.
+     * Returns the boundary that attracts [raw] most, or null if none reaches it.
      *
-     * Takes the nearest boundary but ignores those much weaker than the main one nearby. Image borders are exempt.
+     * Image borders and long, clear boundaries reach [radius] pixels. Short or faint ones, such as lines inside
+     * an icon, reach less far and lose to stronger ones at the same distance. [except] is left out.
      */
-    public fun snap(axis: Axis, raw: Float, radius: Float, span: IntRange): SnapCandidate? {
+    public fun snap(axis: Axis, raw: Float, radius: Float, span: IntRange, except: Int? = null): SnapTarget? {
         val length = if (axis == Axis.VERTICAL) image.width else image.height
-        val found = candidates(axis, ceil(raw - radius).toInt()..floor(raw + radius).toInt(), span)
-        val (borders, edges) = found.partition { it.position == 0 || it.position == length }
-        // Beyond a certain length, longer is not better. Otherwise short edges would lose to full-width ones nearby.
-        val spanLength = min(span.last + 1, if (axis == Axis.VERTICAL) image.height else image.width) - max(span.first, 0)
-        fun weight(edge: SnapCandidate) = min(edge.score * spanLength, LONG_ENOUGH)
-        val strongest = edges.maxOfOrNull(::weight) ?: 0f
-        return (borders + edges.filter { weight(it) >= strongest * WEAK_RATIO })
-            .minByOrNull { abs(it.position - raw) }
+        val crossLength = if (axis == Axis.VERTICAL) image.height else image.width
+        val spanLength = min(span.last + 1, crossLength) - max(span.first, 0)
+        return candidates(axis, ceil(raw - radius).toInt()..floor(raw + radius).toInt(), span)
+            .map {
+                val isBorder = it.position == 0 || it.position == length
+                SnapTarget(it.position, if (isBorder) 1f else (it.score * spanLength / LONG_ENOUGH).coerceIn(MIN_PULL, 1f))
+            }
+            .filter { it.position != except && abs(it.position - raw) <= radius * it.pull }
+            .minByOrNull { abs(it.position - raw) / it.pull }
     }
 
     private class Line(val score: Float, val strength: Float)
@@ -314,11 +319,11 @@ public class EdgeDetector(private val image: PixelImage) {
         const val FLAT_CHANGE = 0.5f
         const val FLAT_SHARE = 0.6f
 
-        /** Weighted length at which a boundary is long enough. Longer ones gain nothing. */
+        /** Weighted length at which a boundary has its full pull. Longer ones gain nothing. */
         const val LONG_ENOUGH = 200f
 
-        /** Boundaries below this share of the longest weighted length nearby are not snapped to. */
-        const val WEAK_RATIO = 0.3f
+        /** Pull of the weakest boundaries, so they can still be reached deliberately. */
+        const val MIN_PULL = 0.3f
     }
 }
 

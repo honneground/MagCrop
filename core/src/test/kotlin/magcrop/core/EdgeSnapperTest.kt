@@ -37,7 +37,36 @@ class EdgeSnapperTest {
         snapper.drag(300f, 1f, span)
         assertEquals(300, snapper.drag(317f, 1f, span).position)
         assertEquals(DragResult(330, snapped = true, justSnapped = true), snapper.drag(319f, 1f, span))
-        assertEquals(330, snapper.drag(314f, 1f, span).position)
+        assertEquals(DragResult(330, snapped = true, justSnapped = false), snapper.drag(315f, 1f, span))
+        assertEquals(300, snapper.drag(311f, 1f, span).position)
+    }
+
+    @Test
+    fun `reaches every one of several close boundaries at a coarse zoom`() {
+        val edges = listOf(300, 304, 316, 340)
+        val steps = EdgeDetector(PixelImage(600, 200, IntArray(600 * 200) { i -> if (edges.count { i % 600 >= it } % 2 == 1) 0x202020 else 0xFFFFFF }))
+        for (target in edges) for (start in listOf(0, 600)) {
+            val snapper = EdgeSnapper(steps, Axis.VERTICAL, 600, start)
+            val path = if (start == 0) 0..target else 600 downTo target
+            assertEquals(target, path.map { snapper.drag(it.toFloat(), 6f, span) }.last().position)
+        }
+    }
+
+    @Test
+    fun `finds a boundary right next to the original position`() {
+        val margin = EdgeDetector(PixelImage(600, 200, IntArray(600 * 200) { if (it % 600 < 13) 0x202020 else 0xFFFFFF }))
+        val snapper = EdgeSnapper(margin, Axis.VERTICAL, 600, start = 0)
+        assertEquals(13, (1..6).map { snapper.drag(it.toFloat(), 3f, span) }.last().position)
+    }
+
+    @Test
+    fun `short lines pull only from close by`() {
+        val icon = EdgeDetector(PixelImage(600, 1000, IntArray(600 * 1000) { if (it % 600 >= 300 && it / 600 in 100 until 170) 0x202020 else 0xFFFFFF }))
+        val whole = 0 until 1000
+        assertEquals(289, EdgeSnapper(icon, Axis.VERTICAL, 600).drag(289f, 1f, whole).position)
+        assertEquals(300, EdgeSnapper(icon, Axis.VERTICAL, 600).drag(298f, 1f, whole).position)
+        // With the frame around it, the same line covers the full height and gets more pull.
+        assertEquals(300, EdgeSnapper(icon, Axis.VERTICAL, 600).drag(297f, 1f, 100 until 170).position)
     }
 
     @Test

@@ -1,6 +1,7 @@
 package magcrop.core
 
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Result of a drag step. [justSnapped] is true only at the moment of snapping, to trigger haptics. */
@@ -10,7 +11,7 @@ public data class DragResult(val position: Int, val snapped: Boolean, val justSn
  * The feel of dragging one crop edge: it snaps near a boundary and lets go only further away.
  *
  * Create a new one for each drag. [start] is the edge's original position, which does not hold it until it has left.
- * Distances are in dp, so zooming in makes snapping finer.
+ * Distances are in dp, so zooming in makes snapping finer. They apply to strong boundaries and shrink for weak ones.
  */
 public class EdgeSnapper(
     private val detector: EdgeDetector,
@@ -24,7 +25,7 @@ public class EdgeSnapper(
         require(exitDp >= enterDp) { "The exit distance cannot be smaller than the enter distance" }
     }
 
-    private var held: Int? = null
+    private var held: SnapTarget? = null
     private var departed = start == null
 
     /**
@@ -39,16 +40,20 @@ public class EdgeSnapper(
         }
         val previous = held
         if (start != null && abs(raw - start) > enterDp * pixelsPerDp) departed = true
-        val found = detector.snap(axis, raw, enterDp * pixelsPerDp, span)?.position
-            ?.takeIf { departed || it != start }
-        val next = if (previous != null && abs(raw - previous) <= exitDp * pixelsPerDp) {
-            // Once held, another boundary must be clearly closer to take over, so the edge does not flicker between two.
-            val margin = (exitDp - enterDp) * pixelsPerDp
-            if (found != null && abs(raw - found) + margin < abs(raw - previous)) found else previous
+        val found = detector.snap(axis, raw, enterDp * pixelsPerDp, span, except = start.takeIf { !departed })
+        val next = if (previous != null && abs(raw - previous.position) <= exitDp * pixelsPerDp * previous.pull) {
+            // Another boundary takes over once it is slightly closer. The margin stops flicker from a trembling
+            // finger, and shrinks with the gap so that every one of several close boundaries can be reached.
+            val margin = if (found == null) 0f else min(pixelsPerDp, abs(found.position - previous.position) * SWITCH_SHARE)
+            if (found != null && abs(raw - found.position) + margin < abs(raw - previous.position)) found else previous
         } else {
             found
         }
         held = next
-        return DragResult(next ?: free, snapped = next != null, justSnapped = next != null && next != previous)
+        return DragResult(next?.position ?: free, next != null, next != null && next.position != previous?.position)
+    }
+
+    private companion object {
+        const val SWITCH_SHARE = 0.125f
     }
 }

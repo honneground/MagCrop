@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">MagCrop</string>
-    <string name="tagline">Magnetic cropping for screenshots</string>
-    <string name="pick">Choose screenshots</string>
+    <string name="tagline">Magnetic image cropping</string>
+    <string name="pick">Choose images</string>
     <string name="share_hint">You can also share images to MagCrop from your gallery</string>
 
     <string name="open_failed">Can\'t open this image</string>
