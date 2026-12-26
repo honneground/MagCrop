@@ -28,14 +28,15 @@ public class QuadSnapper(
     private val image: PixelImage,
     private val handle: QuadHandle,
     private val start: CropQuad,
-    private val enterDp: Float = 12f,
-    private val exitDp: Float = 18f,
+    private val range: MagnetRange = MagnetRange.Touch,
 ) {
-    public constructor(detector: EdgeDetector, handle: QuadHandle, start: CropQuad) : this(detector.image, handle, start)
+    public constructor(detector: EdgeDetector, handle: QuadHandle, start: CropQuad, range: MagnetRange = MagnetRange.Touch) :
+        this(detector.image, handle, start, range)
 
     private val size = ImageSize(image.width, image.height)
     private var last = start
     private var held: CropQuad? = null
+    private var signalled: CropQuad? = null
     private var departed = false
 
     /** [shift] is how far the finger has moved in image pixels, [pixelsPerDp] the image pixels per dp at the current zoom. */
@@ -46,13 +47,15 @@ public class QuadSnapper(
             held = null
             return QuadDrag(last, snapped = false, justSnapped = false)
         }
-        val reach = enterDp * pixelsPerDp
+        // A corner has to be aimed at in two directions at once, so lines hold twice as far out.
+        val hold = 2 * range.hold * pixelsPerDp
+        val reach = (range.reach + range.hold) * pixelsPerDp
         if (distance(free, start) > reach) departed = true
         val previous = held
         val found = snap(free, reach)
             ?.takeIf { it.isUsable() && it.fits(size) && distance(it, free) <= reach && (departed || distance(it, start) > SAME_PLACE) }
         val next = when {
-            previous == null || distance(previous, free) > exitDp * pixelsPerDp -> found
+            previous == null || distance(previous, free) > reach -> found
             found == null -> previous
             // The same line measured again differs a little. Keeping the first result avoids trembling.
             distance(found, previous) <= SAME_PLACE -> previous
@@ -60,8 +63,17 @@ public class QuadSnapper(
             else -> previous
         }
         held = next
-        return QuadDrag(next ?: free, snapped = next != null, justSnapped = next != null && next != previous)
+        val distance = next?.let { distance(it, free) } ?: 0f
+        val snapped = next != null && distance <= hold
+        val signals = snapped && next != signalled
+        if (snapped) signalled = next else if (next == null) signalled = null
+        // Between hold and reach, the crop gets to the line faster than the finger, without a jump.
+        val quad = if (next == null || snapped) next ?: free else next.towards(free, attract(distance, hold, reach) / distance)
+        return QuadDrag(quad.takeIf { it.isUsable() && it.fits(size) } ?: free, snapped, signals)
     }
+
+    private fun CropQuad.towards(other: CropQuad, share: Float) =
+        (0..3).fold(this) { quad, i -> quad.withCorner(i, corners[i] + (other.corners[i] - corners[i]) * share) }
 
     /** The largest movement of any corner that belongs to the handle. */
     private fun distance(a: CropQuad, b: CropQuad): Float = when (handle) {

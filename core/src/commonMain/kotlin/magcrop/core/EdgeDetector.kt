@@ -51,6 +51,9 @@ public class EdgeDetector(internal val image: PixelImage) {
         return result
     }
 
+    /** Length of the lines along [axis]. */
+    internal fun crossLength(axis: Axis): Int = if (axis == Axis.VERTICAL) image.height else image.width
+
     private val scans = arrayOfNulls<Scan>(Axis.entries.size)
 
     /** The span stays the same while one edge is dragged, so keep the latest scan for each axis. */

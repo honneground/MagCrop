@@ -1,6 +1,6 @@
 package magcrop.ui
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -32,10 +32,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -59,6 +62,7 @@ import magcrop.core.CropRect
 import magcrop.core.CropShape
 import magcrop.core.EdgeSnapper
 import magcrop.core.ImageSize
+import magcrop.core.MagnetRange
 import magcrop.core.Point
 import magcrop.core.QuadHandle
 import magcrop.core.QuadSnapper
@@ -68,10 +72,22 @@ import magcrop.core.toQuad
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
-private val TouchRadius = 28.dp
+private val TouchRadius = 24.dp
 private val Margin = 32.dp
-private val LoupeSize = 144.dp
-private val LoupeCorner = 32.dp
+private val LoupeSize = 112.dp
+private val LoupeCorner = 28.dp
+
+/** The loupe enlarges this many times, so its surroundings stay recognisable. */
+private const val LOUPE_ZOOM = 3f
+
+private val LineWidth = 1.dp
+private val SelectedWidth = 1.5.dp
+private val HandleWidth = 3.dp
+private val HaloWidth = 0.5.dp
+private val PulseWidth = 3.dp
+
+/** Magnets are shown up to this distance from the moving edge. */
+private val GuideRange = 32.dp
 
 /** Size of one image pixel inside the loupe. */
 private val LoupePixel = 6.dp
@@ -122,7 +138,7 @@ private class Viewport(private val image: ImageSize) {
 private class CanvasColors(val frame: Color, val snapped: Color, val halo: Color, val shade: Color)
 
 /** A drag in progress. [touch] is the finger on screen. [sides] are being moved and [snapped] ones are currently held. */
-private class ActiveDrag(val sides: Set<Int>, val touch: Offset, val snapped: Set<Int>)
+private class ActiveDrag(val sides: Set<Int>, val touch: Offset, val snapped: Set<Int>, val guides: List<Guide>)
 
 /** Position of the edge among the sides of a [CropQuad]. */
 private val CropEdge.side
@@ -141,9 +157,17 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
     var drag by remember(editor) { mutableStateOf<ActiveDrag?>(null) }
     val description = stringResource(Res.string.editor)
     val scheme = MaterialTheme.colorScheme
-    val colors = CanvasColors(scheme.primary, scheme.tertiary, scheme.surface, scheme.scrim.copy(alpha = 0.6f))
-    // Snapped edges spring to a thicker line.
-    val pull by animateFloatAsState(if (drag?.snapped.isNullOrEmpty()) 0f else 1f, MaterialTheme.motionScheme.fastSpatialSpec())
+    // The frame lies on darkened content, so it needs the light tones in both themes.
+    val isDark = scheme.surface.luminance() < 0.5f
+    val colors = CanvasColors(
+        frame = if (isDark) scheme.primary else scheme.inversePrimary,
+        snapped = if (isDark) scheme.tertiary else scheme.tertiaryContainer,
+        halo = scheme.scrim.copy(alpha = 0.7f),
+        shade = scheme.scrim.copy(alpha = 0.6f),
+    )
+    // An edge flashes at the moment it snaps, and then is thin again to keep the view clear.
+    val pulse = remember(editor) { Animatable(0f) }
+    val fade = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
 
     val scope = rememberCoroutineScope()
     var selecting: Job? by remember(editor) { mutableStateOf(null) }
@@ -161,8 +185,15 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
                     selecting?.cancel()
                     val frame = viewport.toScreen(editor.state.shape)
                     val quad = editor.state.quad
-                    val grab = if (quad != null) grabQuad(editor, quad, frame, down.position, radius) else grabEdges(editor, frame, down.position, radius)
-                    val finished = grab != null && drag(editor, viewport, grab, down, density, tick) { drag = it }
+                    val range = if (down.type == PointerType.Mouse) MagnetRange.Mouse else MagnetRange.Touch
+                    val grab = if (quad != null) grabQuad(editor, quad, frame, down.position, radius, range) else grabEdges(editor, frame, down.position, radius, range)
+                    val finished = grab != null && drag(editor, viewport, grab, down, density, {
+                        tick()
+                        scope.launch {
+                            pulse.snapTo(1f)
+                            pulse.animateTo(0f, fade)
+                        }
+                    }) { drag = it }
                     drag = null
                     if (!finished) {
                         val moved = transform(viewport, maxScale)
@@ -192,20 +223,21 @@ fun CropCanvas(editor: Editor, modifier: Modifier = Modifier) {
         drawTiles(editor.image.tiles, viewport.offset, viewport.scale)
         val frame = viewport.toScreen(editor.state.shape)
         drawShade(viewport.imageBounds, frame, colors.shade)
-        drawFrame(frame, editor.state.selected?.side, colors)
-        drag?.let {
-            for (side in it.snapped) drawSide(frame, side, colors.snapped, 2.dp + 4.dp * pull)
-            drawLoupe(editor, viewport, it, colors)
-        }
+        drag?.let { drawGuides(it.guides, viewport, frame, colors) }
+        drawFrame(frame, editor.state.selected?.side, drag?.snapped.orEmpty(), pulse.value, colors)
+        drag?.let { drawLoupe(editor, viewport, it, colors) }
     }
 }
 
 /** The part of the crop under the finger. [move] applies a distance in image pixels and tells which sides are held. */
 private class Grab(val sides: Set<Int>, val move: (shift: Offset, pixelsPerDp: Float) -> Held)
-private class Held(val snapped: Set<Int>, val justSnapped: Boolean)
+private class Held(val snapped: Set<Int>, val justSnapped: Boolean, val guides: List<Guide> = emptyList())
+
+/** A magnet near a moving edge, at image coordinate [position]. */
+private class Guide(val axis: Axis, val position: Int, val alpha: Float)
 
 /** Grabs the edges near [point]: two of them near a corner, or null if there are none. */
-private fun grabEdges(editor: Editor, corners: List<Offset>, point: Offset, radius: Float): Grab? {
+private fun grabEdges(editor: Editor, corners: List<Offset>, point: Offset, radius: Float, range: MagnetRange): Grab? {
     val frame = Rect(corners[0], corners[2])
     if (!frame.inflate(radius).contains(point)) return null
     val edges = listOfNotNull(
@@ -216,12 +248,13 @@ private fun grabEdges(editor: Editor, corners: List<Offset>, point: Offset, radi
     val before = state.crop
     val size = editor.image.size
     val snappers = edges.associateWith {
-        EdgeSnapper(editor.image.detector, it.axis, if (it.axis == Axis.VERTICAL) size.width else size.height, before[it], it.keepsAfter)
+        EdgeSnapper(editor.image.detector, it.axis, if (it.axis == Axis.VERTICAL) size.width else size.height, before[it], it.keepsAfter, range)
     }
     return Grab(edges.mapTo(HashSet()) { it.side }) { shift, pixelsPerDp ->
         state.selected = edges.first()
         val snapped = HashSet<Int>()
         var justSnapped = false
+        val guides = ArrayList<Guide>()
         for (edge in edges) {
             val raw = before[edge] + if (edge.axis == Axis.VERTICAL) shift.x else shift.y
             val result = snappers.getValue(edge).drag(raw, pixelsPerDp, state.crop.spanAlong(edge), editor.session.snapEnabled)
@@ -230,8 +263,15 @@ private fun grabEdges(editor: Editor, corners: List<Offset>, point: Offset, radi
                 snapped += edge.side
                 if (result.justSnapped) justSnapped = true
             }
+            if (editor.session.snapEnabled) {
+                val span = state.crop.spanAlong(edge)
+                for (magnet in snappers.getValue(edge).magnets(result.position.toFloat(), pixelsPerDp, span, GuideRange.value)) {
+                    val near = 1 - abs(magnet.position - result.position) / (GuideRange.value * pixelsPerDp)
+                    guides += Guide(edge.axis, magnet.position, near.coerceIn(0f, 1f) * (0.5f + magnet.strength / 2).coerceAtMost(1f))
+                }
+            }
         }
-        Held(snapped, justSnapped)
+        Held(snapped, justSnapped, guides)
     }
 }
 
@@ -246,7 +286,7 @@ private fun nearer(at: Float, low: Float, high: Float, radius: Float, lowEdge: C
 }
 
 /** Grabs the free corner near [point], or else the side near it. */
-private fun grabQuad(editor: Editor, quad: CropQuad, corners: List<Offset>, point: Offset, radius: Float): Grab? {
+private fun grabQuad(editor: Editor, quad: CropQuad, corners: List<Offset>, point: Offset, radius: Float, range: MagnetRange): Grab? {
     val corner = corners.indices.minBy { (corners[it] - point).getDistance() }
     val side = corners.indices.minBy { (nearestOnSide(corners, it, point) - point).getDistance() }
     val handle = when {
@@ -255,7 +295,7 @@ private fun grabQuad(editor: Editor, quad: CropQuad, corners: List<Offset>, poin
         else -> return null
     }
     val sides = if (handle is QuadHandle.Corner) setOf(corner, (corner + 3) % 4) else setOf(side)
-    val snapper = QuadSnapper(editor.image.detector, handle, quad)
+    val snapper = QuadSnapper(editor.image.detector, handle, quad, range)
     return Grab(sides) { shift, pixelsPerDp ->
         val result = snapper.drag(Point(shift.x, shift.y), pixelsPerDp, editor.session.snapEnabled)
         editor.state.reshape(result.quad)
@@ -302,7 +342,7 @@ private suspend fun AwaitPointerEventScope.drag(
         if (start == null) continue
         val held = grab.move((change.position - start) / viewport.scale, density / viewport.scale)
         if (held.justSnapped) tick()
-        onDrag(ActiveDrag(grab.sides, change.position, held.snapped))
+        onDrag(ActiveDrag(grab.sides, change.position, held.snapped, held.guides))
         change.consume()
     }
 }
@@ -348,18 +388,24 @@ private fun outline(corners: List<Offset>) = Path().apply {
 private fun DrawScope.drawShade(image: Rect, corners: List<Offset>, color: Color) =
     clipPath(outline(corners), ClipOp.Difference) { drawRect(color, image.topLeft, image.size) }
 
-private fun DrawScope.drawFrame(corners: List<Offset>, selected: Int?, colors: CanvasColors) {
-    for ((color, extra) in listOf(colors.halo to 2.dp, colors.frame to 0.dp)) {
-        drawPath(outline(corners), color, style = Stroke((2.dp + extra).toPx()))
-        if (selected != null) drawSide(corners, selected, color, 4.dp + extra)
-        drawHandles(corners, color, (6.dp + extra).toPx())
+/**
+ * Draws the frame and its handles only outside the crop. So the crop ends exactly at the inner side of the line,
+ * and nothing that is kept gets covered. Lines are drawn twice as wide, because their inner half is cut off.
+ */
+private fun DrawScope.drawFrame(corners: List<Offset>, selected: Int?, snapped: Set<Int>, pulse: Float, colors: CanvasColors) =
+    clipPath(outline(corners), ClipOp.Difference) {
+        for ((color, extra) in listOf(colors.halo to HaloWidth, colors.frame to 0.dp)) {
+            drawPath(outline(corners), color, style = Stroke(((LineWidth + extra) * 2).toPx()))
+            drawHandles(corners, color, ((HandleWidth + extra) * 2).toPx())
+            if (selected != null) drawSide(corners, selected, color, (SelectedWidth + extra) * 2)
+        }
+        for (side in snapped) drawSide(corners, side, colors.snapped, (SelectedWidth + PulseWidth * pulse) * 2)
     }
-}
 
-/** Rounded corner brackets, plus a pill in the middle of each side that is long enough. */
+/** Corner brackets, plus a short bar in the middle of each side that is long enough. */
 private fun DrawScope.drawHandles(corners: List<Offset>, color: Color, thickness: Float) {
     val sides = corners.indices.map { corners[(it + 1) % 4] - corners[it] }
-    val length = min(20.dp.toPx(), sides.minOf { it.getDistance() } / 3)
+    val length = min(16.dp.toPx(), sides.minOf { it.getDistance() } / 3)
     for (i in corners.indices) {
         val after = sides[i] / max(1f, sides[i].getDistance())
         val before = sides[(i + 3) % 4].let { it / max(1f, it.getDistance()) }
@@ -371,9 +417,20 @@ private fun DrawScope.drawHandles(corners: List<Offset>, color: Color, thickness
         drawPath(bracket, color, style = Stroke(thickness, cap = StrokeCap.Round, join = StrokeJoin.Round))
         if (sides[i].getDistance() > 96.dp.toPx()) {
             val middle = corners[i] + sides[i] / 2f
-            val half = after * 12.dp.toPx()
+            val half = after * 10.dp.toPx()
             drawLine(color, middle - half, middle + half, thickness, StrokeCap.Round)
         }
+    }
+}
+
+/** Shows where the moving edges can snap to. Magnets get clearer as the edge comes closer. */
+private fun DrawScope.drawGuides(guides: List<Guide>, viewport: Viewport, frame: List<Offset>, colors: CanvasColors) {
+    for (guide in guides) {
+        val at = viewport.toScreen(Point(guide.position.toFloat(), guide.position.toFloat()))
+        val (from, to) = if (guide.axis == Axis.VERTICAL) Offset(at.x, frame[0].y) to Offset(at.x, frame[2].y) else Offset(frame[0].x, at.y) to Offset(frame[2].x, at.y)
+        // A dark rim keeps the light line visible on light content.
+        drawLine(colors.halo.copy(alpha = colors.halo.alpha * guide.alpha), from, to, (LineWidth + HaloWidth * 2).toPx())
+        drawLine(colors.snapped.copy(alpha = guide.alpha), from, to, LineWidth.toPx())
     }
 }
 
@@ -389,14 +446,14 @@ private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: Active
     val frame = viewport.toScreen(editor.state.shape)
     val corner = frame.indices.firstOrNull { it in drag.sides && (it + 3) % 4 in drag.sides }
     val center = viewport.toImage(if (corner != null) frame[corner] else nearestOnSide(frame, drag.sides.first(), drag.touch))
-    val scale = max(LoupePixel.toPx(), viewport.scale)
+    val scale = max(viewport.scale, min(viewport.scale * LOUPE_ZOOM, LoupePixel.toPx()))
     val rounding = CornerRadius(LoupeCorner.toPx())
     clipPath(Path().apply { addRoundRect(RoundRect(box, rounding)) }) {
         drawRect(colors.halo, box.topLeft, box.size)
         drawTiles(editor.image.tiles, box.center - center * scale, scale)
         val enlarged = frame.map { box.center + (viewport.toImage(it) - center) * scale }
-        for (moving in drag.sides) drawSide(enlarged, moving, if (moving in drag.snapped) colors.snapped else colors.frame, 2.dp)
+        for (moving in drag.sides) drawSide(enlarged, moving, if (moving in drag.snapped) colors.snapped else colors.frame, LineWidth)
     }
     val rim = if (drag.snapped.isEmpty()) colors.frame else colors.snapped
-    drawRoundRect(rim, box.topLeft, box.size, rounding, Stroke(4.dp.toPx()))
+    drawRoundRect(rim, box.topLeft, box.size, rounding, Stroke(2.dp.toPx()))
 }

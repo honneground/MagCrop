@@ -124,8 +124,8 @@ class DesktopAppTest {
     fun `edges snap to the page and the batch is saved`() = test { controller ->
         picture("start")
         val editor = edit(controller, page("a.png"), page("b.png"), page("c.png"))
-        drag(editor, Offset(300f, 0f), Offset(300f, 113f))
-        drag(editor, Offset(300f, 1000f), Offset(300f, 918f))
+        drag(editor, Offset(300f, 0f), Offset(300f, 117f))
+        drag(editor, Offset(300f, 1000f), Offset(300f, 913f))
         assertEquals(CropRect(0, 120, 600, 910), editor.state.crop)
         picture("editor")
         onNode(hasText("Crop all 3 images") and hasClickAction()).performClick()

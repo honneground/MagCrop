@@ -2,6 +2,7 @@ package magcrop.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class EdgeSnapperTest {
     private val span = 0 until 200
@@ -41,37 +42,48 @@ class EdgeSnapperTest {
         val snapper = EdgeSnapper(smooth, Axis.VERTICAL, 600, start = 200, keepsAfter = true)
         assertEquals(204, snapper.drag(204f, 1f, 0..99).position)
         assertEquals(230, snapper.drag(230f, 1f, 0..99).position)
-        assertEquals(200, snapper.drag(205f, 1f, 0..99).position)
+        assertEquals(200, snapper.drag(203f, 1f, 0..99).position)
     }
 
     private fun snapper() = EdgeSnapper(detector, Axis.VERTICAL, 600)
 
     @Test
-    fun `snaps when close and signals only once`() {
+    fun `speeds up towards a boundary, rests there and signals once`() {
         val snapper = snapper()
-        assertEquals(DragResult(287, snapped = false, justSnapped = false), snapper.drag(287f, 1f, span))
-        assertEquals(DragResult(300, snapped = true, justSnapped = true), snapper.drag(289f, 1f, span))
-        assertEquals(DragResult(300, snapped = true, justSnapped = false), snapper.drag(291f, 1f, span))
+        assertEquals(DragResult(290, snapped = false, justSnapped = false), snapper.drag(290f, 1f, span))
+        assertEquals(DragResult(295, snapped = false, justSnapped = false), snapper.drag(293f, 1f, span))
+        assertEquals(DragResult(300, snapped = true, justSnapped = true), snapper.drag(296.5f, 1f, span))
+        assertEquals(DragResult(300, snapped = true, justSnapped = false), snapper.drag(303f, 1f, span))
     }
 
     @Test
-    fun `lets go only beyond the exit distance`() {
+    fun `follows the finger wherever no boundary is close`() {
         val snapper = snapper()
-        snapper.drag(295f, 1f, span)
-        assertEquals(300, snapper.drag(283f, 1f, span).position)
-        assertEquals(DragResult(281, snapped = false, justSnapped = false), snapper.drag(281f, 1f, span))
-        // After letting go, it must come within the enter distance again to snap.
-        assertEquals(284, snapper.drag(284f, 1f, span).position)
+        for (raw in listOf(20..290, 310..320, 340..580).flatten()) {
+            assertEquals(DragResult(raw, snapped = false, justSnapped = false), snapper.drag(raw.toFloat(), 1f, span))
+        }
     }
 
     @Test
-    fun `moves from one boundary to another without flickering`() {
+    fun `never jumps and reaches every position`() {
         val snapper = snapper()
-        snapper.drag(300f, 1f, span)
-        assertEquals(300, snapper.drag(317f, 1f, span).position)
-        assertEquals(DragResult(330, snapped = true, justSnapped = true), snapper.drag(319f, 1f, span))
-        assertEquals(DragResult(330, snapped = true, justSnapped = false), snapper.drag(315f, 1f, span))
-        assertEquals(300, snapper.drag(311f, 1f, span).position)
+        val positions = (1000..1400).map { snapper.drag(it / 4f, 1f, span).position }
+        for ((a, b) in positions.zipWithNext()) assertTrue(b - a in 0..1, "from $a to $b")
+        assertEquals((250..350).toSet(), positions.toSet())
+    }
+
+    @Test
+    fun `a trembling finger does not signal again`() {
+        val snapper = snapper()
+        assertEquals(1, List(20) { snapper.drag(if (it % 2 == 0) 296.2f else 295.6f, 1f, span) }.count { it.justSnapped })
+    }
+
+    @Test
+    fun `an edge placed next to a boundary starts without a jump`() {
+        for (start in 292..308) {
+            val snapper = EdgeSnapper(detector, Axis.VERTICAL, 600, start)
+            assertEquals(start, snapper.drag(start.toFloat(), 1f, span).position)
+        }
     }
 
     @Test
@@ -89,23 +101,22 @@ class EdgeSnapperTest {
     fun `finds a boundary right next to the original position`() {
         val margin = EdgeDetector(PixelImage(600, 200, IntArray(600 * 200) { if (it % 600 < 13) 0x202020 else 0xFFFFFF }))
         val snapper = EdgeSnapper(margin, Axis.VERTICAL, 600, start = 0)
-        assertEquals(13, (1..6).map { snapper.drag(it.toFloat(), 3f, span) }.last().position)
+        assertEquals(13, (1..9).map { snapper.drag(it.toFloat(), 3f, span) }.last().position)
     }
 
     @Test
-    fun `short lines pull only from close by`() {
+    fun `short lines attract only when the crop is about as short`() {
         val icon = EdgeDetector(PixelImage(600, 1000, IntArray(600 * 1000) { if (it % 600 >= 300 && it / 600 in 100 until 170) 0x202020 else 0xFFFFFF }))
         val whole = 0 until 1000
-        assertEquals(289, EdgeSnapper(icon, Axis.VERTICAL, 600).drag(289f, 1f, whole).position)
-        assertEquals(300, EdgeSnapper(icon, Axis.VERTICAL, 600).drag(298f, 1f, whole).position)
-        // With the frame around it, the same line covers the full height and gets more pull.
+        assertEquals(298, EdgeSnapper(icon, Axis.VERTICAL, 600).drag(298f, 1f, whole).position)
+        // With the frame around it, the same line covers the full height.
         assertEquals(300, EdgeSnapper(icon, Axis.VERTICAL, 600).drag(297f, 1f, 100 until 170).position)
     }
 
     @Test
     fun `zooming in shrinks the snap range`() {
-        assertEquals(290, snapper().drag(290f, 0.5f, span).position)
-        assertEquals(300, snapper().drag(295f, 0.5f, span).position)
+        assertEquals(295, snapper().drag(295f, 0.5f, span).position)
+        assertEquals(300, snapper().drag(298.5f, 0.5f, span).position)
     }
 
     @Test
@@ -123,6 +134,6 @@ class EdgeSnapperTest {
         assertEquals(DragResult(296, snapped = false, justSnapped = false), snapper.drag(296f, 1f, span))
         assertEquals(287, snapper.drag(287f, 1f, span).position)
         // Once it has left, the original position snaps like any other boundary.
-        assertEquals(DragResult(300, snapped = true, justSnapped = true), snapper.drag(292f, 1f, span))
+        assertEquals(DragResult(300, snapped = true, justSnapped = true), snapper.drag(297f, 1f, span))
     }
 }

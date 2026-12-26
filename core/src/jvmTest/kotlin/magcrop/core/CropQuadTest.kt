@@ -132,7 +132,7 @@ class CropQuadTest {
         val image = photoOf(sheet, 5, 100)
         val start = quad(330, 330, 1255, 330, 1310, 850, 250, 850)
         val top = QuadSnapper(image, QuadHandle.Side(0), start)
-        val result = (1..30).map { top.drag(Point(0f, -135f * it / 30), 4f) }.last()
+        val result = (1..30).map { top.drag(Point(0f, -145f * it / 30), 4f) }.last()
         assertTrue(result.snapped)
         // Both ends must lie on the upper border of the sheet.
         for (corner in result.quad.corners.take(2)) {
