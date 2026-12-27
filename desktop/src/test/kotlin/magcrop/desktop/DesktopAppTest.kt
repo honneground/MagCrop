@@ -435,7 +435,7 @@ class DesktopAppTest {
             onNodeWithContentDescription("Green").performScrollTo().performClick()
             waitUntil(timeoutMillis = 10_000) { preferences.holds("STRONG FINGER true DARK GREEN LARGE MOST") }
             onNodeWithText("Stops only at detected edges").assertExists()
-            onNodeWithText("Always the newest version").assertExists()
+            onNodeWithText("Web version, updates itself").assertExists()
         }
         test { controller ->
             assertEquals(ThemeMode.DARK, controller.settings.theme)

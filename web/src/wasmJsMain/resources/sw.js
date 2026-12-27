@@ -10,6 +10,15 @@ self.addEventListener("install", (event) => {
     event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(requests)));
 });
 
+// A page asks for this version before it starts the app. Other open pages still need the files of theirs.
+self.addEventListener("message", (event) => {
+    event.waitUntil((async () => {
+        const alone = (await self.clients.matchAll({ includeUncontrolled: true })).length <= 1;
+        event.ports[0].postMessage(alone);
+        if (alone) await self.skipWaiting();
+    })());
+});
+
 self.addEventListener("activate", (event) => {
     event.waitUntil((async () => {
         for (const name of await caches.keys()) {

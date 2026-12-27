@@ -71,3 +71,5 @@ Sources and labels for the public screenshots are in `verify/public/`. `samples/
 ## License
 
 Copyright (C) 2026 honneground. MagCrop is free software under the [GNU General Public License, version 3](LICENSE).
+
+Most icons are [Material Icons](https://github.com/google/material-design-icons) by Google, under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).

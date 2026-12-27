@@ -135,16 +135,63 @@ function isSupported() {
         && [struct, tryCatch].every((section) => WebAssembly.validate(new Uint8Array([...header, ...section])));
 }
 
-// Errors are no sign of an old browser: extensions and harmless layout warnings cause them too.
-if (isSupported()) {
+/** Waits for [promise], but only for some time. Gives undefined if it fails or takes longer. */
+const within = (millis, promise) => Promise.race([promise.catch(() => undefined), new Promise((done) => setTimeout(done, millis))]);
+
+/**
+ * Changes to the newest version before the app starts, so nothing is lost by loading the page again.
+ *
+ * Returns whether the page is about to do so. Offline or on a slow connection, the version on this device starts.
+ */
+async function isReplaced() {
+    const workers = navigator.serviceWorker;
+    // Without a controller, the files come from the network and are new anyway.
+    if (!workers?.controller) return false;
+    const registration = await workers.getRegistration();
+    if (!registration) return false;
+    await within(2_000, registration.update());
+    const next = registration.installing ?? registration.waiting;
+    if (!next) return false;
+    showMessage("Updating MagCrop…");
+    const isReady = await within(20_000, new Promise((done) => {
+        const check = () => {
+            if (next.state !== "installing") done(next.state === "installed");
+        };
+        next.addEventListener("statechange", check);
+        check();
+    }));
+    if (isReady) {
+        const changed = new Promise((done) => workers.addEventListener("controllerchange", () => done(true), { once: true }));
+        const agrees = await within(2_000, new Promise((done) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = (event) => done(event.data);
+            next.postMessage("activate", [channel.port2]);
+        }));
+        if (agrees && await within(5_000, changed)) {
+            location.reload();
+            return true;
+        }
+    }
+    showMessage("Loading MagCrop…");
+    return false;
+}
+
+async function start() {
+    // Without the update, the app still works.
+    if (await isReplaced().catch((error) => console.warn("Could not look for a new version:", error))) return;
+    // Errors are no sign of an old browser: extensions and harmless layout warnings cause them too.
+    if (!isSupported()) {
+        showMessage("MagCrop needs a newer browser. Try the current version of Chrome, Edge, Firefox or Safari.");
+        return;
+    }
     const app = document.createElement("script");
     app.src = "magcrop.js";
     app.onerror = () => showMessage("MagCrop couldn't be loaded. Check your connection and reload the page.");
     document.body.append(app);
     setTimeout(() => showMessage("This is taking longer than usual. If nothing happens, reload the page."), 20_000);
-} else {
-    showMessage("MagCrop needs a newer browser. Try the current version of Chrome, Edge, Firefox or Safari.");
 }
+
+start();
 
 if ("serviceWorker" in navigator && location.hostname !== "localhost") {
     // Without it, the app still works while online.
