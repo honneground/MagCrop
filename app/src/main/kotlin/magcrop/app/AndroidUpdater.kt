@@ -37,7 +37,8 @@ class AndroidUpdater(private val app: Context) : Updater {
         open(
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(address, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                // A window left over from the last update would come back instead of the new one.
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
         return InstallStep.Confirming
     }
