@@ -88,6 +88,11 @@ class PictureFinderTest {
             assertEquals(false, attracts(photo.top until photo.bottom), "whole photo, $level")
             assertEquals(true, attracts(post.first - 60..post.last + 60), "around the line, $level")
         }
+        val wider = post.first - 200..post.last + 200
+        for ((presence, expected) in mapOf(0.25f to true, 0.5f to false, 0.8f to false)) {
+            val adjusted = EdgeSnapper(EdgeDetector(image.toPixelImage()), Axis.VERTICAL, image.width, presence = presence)
+            assertEquals(expected, adjusted.magnets(x.toFloat(), 1f, wider).any { it.position == x }, "share $presence")
+        }
     }
 
     @Test

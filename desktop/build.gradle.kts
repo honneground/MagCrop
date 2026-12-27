@@ -37,6 +37,8 @@ tasks.test {
 compose.desktop {
     application {
         mainClass = "magcrop.desktop.MainKt"
+        // For the update check.
+        jvmArgs("-Dmagcrop.version=${providers.gradleProperty("magcrop.version").get()}")
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Dmg, TargetFormat.Deb)
             packageName = "MagCrop"

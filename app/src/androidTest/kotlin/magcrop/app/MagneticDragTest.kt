@@ -33,7 +33,7 @@ import magcrop.core.get
 import magcrop.ui.BatchItem
 import magcrop.ui.CropCanvas
 import magcrop.ui.Editor
-import magcrop.ui.EditorSettings
+import magcrop.ui.AppSettings
 import magcrop.ui.MagCropTheme
 import magcrop.ui.Session
 import org.junit.After
@@ -47,7 +47,7 @@ class MagneticDragTest {
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
     ) as MainActivity
 
-    private val settings = EditorSettings()
+    private val settings = AppSettings()
 
     @After
     fun close() = instrumentation.runOnMainSync { activity.finish() }

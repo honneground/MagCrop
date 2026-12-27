@@ -113,6 +113,10 @@ const magcrop = (() => {
                 else history.back();
             });
         },
+        showTheme(dark) {
+            document.documentElement.style.colorScheme = dark ? "dark" : "light";
+            for (const meta of document.querySelectorAll("meta[name=theme-color]")) meta.content = dark ? "#141218" : "#FEF7FF";
+        },
         ready() { document.getElementById("splash")?.remove(); },
     };
 })();

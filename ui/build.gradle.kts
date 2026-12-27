@@ -39,6 +39,12 @@ kotlin {
             api(project(":core"))
             api("org.jetbrains.compose.material3:material3:1.13.0")
             api("org.jetbrains.compose.components:components-resources:1.13.0")
+            implementation("com.materialkolor:material-kolor:5.0.1")
+        }
+        // Android and desktop update themselves. Neither can depend on a source set of the other.
+        for (name in listOf("androidMain", "desktopMain")) getByName(name) {
+            kotlin.srcDir("src/jvmShared/kotlin")
+            dependencies { implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0") }
         }
         wasmJsMain.dependencies { implementation("org.jetbrains.kotlinx:kotlinx-browser:0.5.0") }
     }

@@ -176,20 +176,22 @@ class Editor(val session: Session, val item: BatchItem, val image: LoadedImage, 
         return true
     }
 
-    /** Moves the selected edge in [direction], which is 1 or -1: to the next boundary at the strong level, or by some [pixels]. */
-    fun step(direction: Int, level: SnapLevel, pixels: Int = 1) {
+    /** Moves the selected edge in [direction], which is 1 or -1: to the next boundary if snapping is strong, or by some [pixels]. */
+    fun step(direction: Int, settings: AppSettings, pixels: Int = 1) {
         val edge = state.selected ?: return
         val crop = state.crop
-        val target = if (level == SnapLevel.STRONG) {
-            snapper(edge).next(crop[edge], direction, crop.spanAlong(edge), limits(edge)) ?: return
+        val target = if (settings.snap == SnapLevel.STRONG) {
+            snapper(edge, settings).next(crop[edge], direction, crop.spanAlong(edge), limits(edge)) ?: return
         } else {
             crop[edge] + direction * pixels
         }
         state.place(target)
     }
 
-    fun snapper(edge: CropEdge, start: Int? = null, range: MagnetRange = MagnetRange.Touch) =
-        EdgeSnapper(image.detector, edge.axis, if (edge.axis == Axis.VERTICAL) image.size.width else image.size.height, start, edge.keepsAfter, range)
+    fun snapper(edge: CropEdge, settings: AppSettings, start: Int? = null, range: MagnetRange = MagnetRange.Touch): EdgeSnapper {
+        val length = if (edge.axis == Axis.VERTICAL) image.size.width else image.size.height
+        return EdgeSnapper(image.detector, edge.axis, length, start, edge.keepsAfter, range, settings.lineShare.share)
+    }
 
     /** Where [edge] can be without passing the opposite one. */
     fun limits(edge: CropEdge): IntRange = when (edge) {

@@ -79,7 +79,7 @@ private const val MAX_TILT = 45f
 @Composable
 fun EditorScreen(
     editor: Editor,
-    settings: EditorSettings,
+    settings: AppSettings,
     saved: SavedCrops,
     saving: Boolean,
     onClose: () -> Unit,
@@ -149,7 +149,7 @@ private fun EditorBar(editor: Editor, saved: SavedCrops, onClose: () -> Unit) {
 }
 
 @Composable
-private fun EditorActions(editor: Editor, settings: EditorSettings, plan: List<Pair<BatchItem, CropShape?>>, saving: Boolean, onExport: () -> Unit) {
+private fun EditorActions(editor: Editor, settings: AppSettings, plan: List<Pair<BatchItem, CropShape?>>, saving: Boolean, onExport: () -> Unit) {
     Column(Modifier.widthIn(max = MaxActionWidth).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
         editor.state.quad?.let { TiltSlider(editor.state, it) }
         EdgeToolbar(editor, settings)
@@ -253,7 +253,7 @@ private fun BatchThumbnail(item: BatchItem, current: Boolean, included: Boolean,
 
 /** Sets how edges snap, what the loupe shows and whether corners move, and makes the smallest possible changes. */
 @Composable
-private fun EdgeToolbar(editor: Editor, settings: EditorSettings) {
+private fun EdgeToolbar(editor: Editor, settings: AppSettings) {
     val state = editor.state
     HorizontalFloatingToolbar(expanded = true) {
         ChoiceMenu(
@@ -273,10 +273,11 @@ private fun EdgeToolbar(editor: Editor, settings: EditorSettings) {
         ChoiceMenu(
             Res.string.loupe,
             Res.drawable.ic_loupe,
-            settings.loupe == LoupeMode.FINGER,
+            settings.loupe != LoupeMode.MIDDLE,
             listOf(
                 Choice(LoupeMode.MIDDLE, Res.string.loupe_middle, Res.string.loupe_middle_hint),
                 Choice(LoupeMode.FINGER, Res.string.loupe_finger, Res.string.loupe_finger_hint),
+                Choice(LoupeMode.BOUNDARY, Res.string.loupe_boundary, Res.string.loupe_boundary_hint),
             ),
             settings.loupe,
         ) { settings.loupe = it }
@@ -287,7 +288,7 @@ private fun EdgeToolbar(editor: Editor, settings: EditorSettings) {
         }
         Spacer(Modifier.width(8.dp))
         val quad = state.quad
-        if (quad != null) TiltButtons(state, quad) else EdgeButtons(editor, settings.snap)
+        if (quad != null) TiltButtons(state, quad) else EdgeButtons(editor, settings)
     }
 }
 
@@ -328,9 +329,9 @@ private fun <T> ChoiceMenu(label: StringResource, icon: DrawableResource, active
 
 /** Moves the selected edge to the next boundary when snapping is strong, and pixel by pixel otherwise. */
 @Composable
-private fun RowScope.EdgeButtons(editor: Editor, level: SnapLevel) {
+private fun RowScope.EdgeButtons(editor: Editor, settings: AppSettings) {
     val state = editor.state
-    val strong = level == SnapLevel.STRONG
+    val strong = settings.snap == SnapLevel.STRONG
     val edge = state.selected
     val sideways = edge == null || edge.axis == Axis.VERTICAL
     val back = when {
@@ -341,7 +342,7 @@ private fun RowScope.EdgeButtons(editor: Editor, level: SnapLevel) {
         strong -> if (sideways) Res.string.next_right else Res.string.next_down
         else -> if (sideways) Res.string.nudge_right else Res.string.nudge_down
     }
-    StepButton(back, if (sideways) 0f else 90f, edge != null) { editor.step(-1, level) }
+    StepButton(back, if (sideways) 0f else 90f, edge != null) { editor.step(-1, settings) }
     ToolbarLabel(
         when (edge) {
             null -> stringResource(Res.string.select_edge)
@@ -351,7 +352,7 @@ private fun RowScope.EdgeButtons(editor: Editor, level: SnapLevel) {
             CropEdge.BOTTOM -> stringResource(Res.string.edge_bottom, state.crop[edge])
         },
     )
-    StepButton(forward, if (sideways) 180f else 270f, edge != null) { editor.step(1, level) }
+    StepButton(forward, if (sideways) 180f else 270f, edge != null) { editor.step(1, settings) }
 }
 
 /** Turns the crop by a tenth of a degree. */

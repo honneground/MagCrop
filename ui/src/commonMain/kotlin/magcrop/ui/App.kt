@@ -1,7 +1,6 @@
 package magcrop.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
@@ -39,19 +42,24 @@ import androidx.compose.ui.unit.toSize
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /** By default, messages have the opposite brightness of the app. In the dark, that dazzles. */
 @Composable
 private fun Message(data: SnackbarData) {
     val colors = MaterialTheme.colorScheme
-    if (isSystemInDarkTheme()) Snackbar(data, containerColor = colors.secondaryContainer, contentColor = colors.onSecondaryContainer, actionColor = colors.primary)
+    if (colors.surface.luminance() < 0.5f) Snackbar(data, containerColor = colors.secondaryContainer, contentColor = colors.onSecondaryContainer, actionColor = colors.primary)
     else Snackbar(data)
 }
 
-/** The whole app. [onPick] opens the image picker of the platform, [hint] names another way to add images. */
+/**
+ * The whole app. [onPick] opens the image picker of the platform, [hint] names another way to add images.
+ *
+ * [updates] is null where the app is always the newest version.
+ */
 @Composable
-fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
+fun App(model: CropController, onPick: () -> Unit, hint: StringResource, updates: UpdateCheck? = null) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(model.notice) {
         val notice = model.notice ?: return@LaunchedEffect
@@ -66,22 +74,31 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource) {
     // Texts take a moment to load the first time, so these are ready before they are needed.
     val openingImage = stringResource(Res.string.opening_image)
     val openingImages = stringResource(Res.string.opening_images)
-    Scaffold(snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = snackbarSpace)) { Message(it) } }) { insets ->
+    // The settings are lighter blocks on a darker ground.
+    val ground = MaterialTheme.colorScheme.run { if (model.screen == Screen.Settings) surfaceContainer else background }
+    Scaffold(snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = snackbarSpace)) { Message(it) } }, containerColor = ground) { insets ->
         val inner = Modifier.padding(insets)
         val screen = model.screen
         val opening = (screen as? Screen.Loading)?.let { if (it.count == 1) openingImage else openingImages }
-        if (screen == Screen.Start || screen is Screen.Loading && screen.fromStart) Entrance(Screen.Start) { StartScreen(onPick, hint, opening, inner) }
+        if (screen == Screen.Start || screen is Screen.Loading && screen.fromStart) Entrance(Screen.Start) {
+            StartScreen(onPick, hint, opening, inner)
+            if (opening == null) Box(inner.fillMaxSize().padding(8.dp), Alignment.TopEnd) {
+                IconButton(model::showSettings, IconButtonDefaults.shapes()) { Icon(painterResource(Res.drawable.ic_settings), stringResource(Res.string.settings)) }
+            }
+        }
         // Shown at once, because there may be no time to draw an entrance before the work starts.
         else if (opening != null) LoadingScreen(opening, inner)
         else Entrance(screen::class) {
             when (screen) {
                 Screen.Start, is Screen.Loading -> Unit
+                Screen.Settings -> SettingsScreen(model.settings, updates, model::back, inner)
                 is Screen.Editing -> EditorScreen(screen.editor, model.settings, model.saved, model.saving, model::back, model::select, model::export, inner)
                 is Screen.Exporting -> ExportingScreen(screen, model::cancelExport, inner)
                 is Screen.Finished -> FinishedScreen(screen.session, model::review, model::continueRest, model::deleteAndRedo, model::back, if (model.downloads) model::downloadResults else null, inner)
             }
         }
     }
+    if (updates != null) UpdateDialog(updates)
 }
 
 /**

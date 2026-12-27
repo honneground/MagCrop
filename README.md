@@ -3,24 +3,25 @@
 An image cropper for Android, desktop and the web with magnetic edges, tuned for screenshots. Drag close to a boundary in the image and the crop snaps to it, then apply the same crop to many images at once.
 
 - **Magnetic edges**: clear boundaries in the image attract the edges, and every position in between can be reached. A strong level stops only at boundaries.
-- **Loupe**: shows the middle of the edge you drag, or the part at your finger.
+- **Loupe**: shows the middle of the edge you drag, the part at your finger, or the place where the boundary is.
 - **Tap to select**: a tap selects the card, picture or list row around it, and tapping again steps outwards.
 - **Batches**: decide on the first image and all others reuse its crop. "Snap each" looks up the edges again in every image instead, and lists unclear ones for review.
 - **Perspective**: crop tilted or skewed content, such as a photographed page. Tap it to select it, or drag the corners, which snap to slanted lines. The result is straightened into a rectangle, even if a part of the content lies outside the photo.
 - **Saved crops**: keep frequently used crops and apply them to other images of the same size.
+- **Settings**: light and dark themes, main colours, and how snapping and the loupe behave.
 - **Phones, tablets and desktop**: controls move beside the image in wide windows.
 
 ## Download
 
 The [web version](https://honneground.github.io/MagCrop/) runs in the browser without installing anything.
 
-The [latest release](https://github.com/honneground/MagCrop/releases/latest) has an APK for Android 10 or later and a portable version for Windows.
+The [latest release](https://github.com/honneground/MagCrop/releases/latest) has an APK for Android 10 or later and a portable version for Windows. Both can update themselves from the settings, and go online for nothing else.
 
 ## Status
 
-Everything above works, but the Android app has only been tested on an emulator (Android 16) the desktop version only on Windows 11, and the web version only in Chromium browsers. Snapping is still below some of its accuracy targets, see the [validation record](docs/edge-detection.md).
+Everything above works, but the Android app has only been tested on an emulator (Android 16), the desktop version only on Windows 11, and the web version only in Chromium browsers. Snapping is still below some of its accuracy targets, see the [validation record](docs/edge-detection.md).
 
-The UI follows Material 3 Expressive, with colours from the wallpaper on Android 12 and later. The full plan is in the [requirements](docs/requirements.md).
+The UI follows Material 3 Expressive, by default with colours from the wallpaper on Android 12 and later. The full plan is in the [requirements](docs/requirements.md).
 
 ## Desktop
 
@@ -60,6 +61,8 @@ Requires JDK 17 or later and the Android SDK (platform 37.2, build tools 37.0.0)
 - `./gradlew :core:jvmTest`: runs the edge detection tests and accuracy statistics.
 - `./gradlew :app:connectedDebugAndroidTest`: tests cropping, batches and magnetic dragging on a connected phone or emulator. It installs the debug build first and uninstalls MagCrop afterwards.
 - `./gradlew :verify:run --args="samples/some-folder -v"`: checks the real screenshots in a folder and writes annotated images to `build/verify/`.
+
+Before publishing a release, put its packages into one folder and run `java scripts/SignRelease.java that-folder`. The apps only accept updates that are in the signed list, so `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` have to be published too. The packages have to be named like `MagCrop-1.2.3.apk` and `MagCrop-1.2.3-windows-x64.zip`.
 
 The code is split into `core` (edge detection and crop calculations), `ui` (screens and state shared by all platforms), `app` (Android), `desktop`, `web`, and `verify` (accuracy measurements).
 

@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.viewinterop.HtmlElementView
 import kotlinx.browser.document
@@ -17,36 +15,33 @@ import org.w3c.dom.HTMLElement
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal actual fun BusyHero(size: Dp, container: Color, content: Color) = HtmlElementView(
-    factory = { (document.createElement("div") as HTMLElement).apply { innerHTML = heroMarkup(container.css(), content.css()) } },
+internal actual fun BusyHero(size: Dp) = HtmlElementView(
+    factory = { (document.createElement("div") as HTMLElement).apply { innerHTML = heroMarkup() } },
     modifier = Modifier.size(size),
 )
 
-private fun Color.css() = "#" + (toArgb() and 0xFFFFFF).toString(16).padStart(6, '0')
+private fun Long.css() = "#" + (this and 0xFFFFFF).toString(16).padStart(6, '0')
 
-private fun heroMarkup(container: String, content: String): String {
-    val bounds = HeroPolygon.calculateBounds()
-    val shape = HeroPolygon.cubics.joinToString(" ", "M${HeroPolygon.cubics[0].anchor0X},${HeroPolygon.cubics[0].anchor0Y} ", "Z") {
-        "C${it.control0X},${it.control0Y} ${it.control1X},${it.control1Y} ${it.anchor1X},${it.anchor1Y}"
-    }
-    val left = (bounds[0] + bounds[2] - 1) / 2
-    val top = (bounds[1] + bounds[3] - 1) / 2
-    val margin = (1 - HERO_ICON_SHARE) * 50
+private fun heroMarkup(): String {
     fun beat(name: String, transform: (BeatFrame) -> String) =
         "@keyframes $name { ${BeatFrames.joinToString(" ") { "${it.millis * 100f / BEAT_MILLIS}% { transform: ${transform(it)}; }" }} }"
-    fun play(name: String) = "position: absolute; will-change: transform; animation: $name ${BEAT_MILLIS}ms cubic-bezier(${BeatEasing.joinToString()}) infinite;"
-    fun corner(name: String, path: String) =
-        """<svg viewBox="0 0 $ICON_GRID $ICON_GRID" style="${play(name)} inset: $margin%; overflow: visible;"><path d="$path" fill="none" stroke="$content" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"""
-    return """
+    fun play(name: String) = "position: absolute; inset: 0; will-change: transform; animation: $name ${BEAT_MILLIS}ms cubic-bezier(${BeatEasing.joinToString()}) infinite;"
+    fun part(name: String, content: String) = """<svg viewBox="0 0 ${AppIcon.GRID} ${AppIcon.GRID}" style="${play(name)}">$content</svg>"""
+    fun shift(distance: Float) = (distance * 100 / AppIcon.GRID).let { "translate($it%, ${-it}%)" }
+    return with(AppIcon) {
+        """
         <style>
-            ${beat("magcrop-turn") { "rotate(${it.degrees}deg)" }}
-            ${beat("magcrop-lower-left") { "translate(${-it.gap * 100 / ICON_GRID}%, ${it.gap * 100 / ICON_GRID}%)" }}
-            ${beat("magcrop-upper-right") { "translate(${it.gap * 100 / ICON_GRID}%, ${-it.gap * 100 / ICON_GRID}%)" }}
+            ${beat("magcrop-pulse") { "scale(${it.scale})" }}
+            ${beat("magcrop-magnet") { shift(-it.gap) }}
+            ${beat("magcrop-corner") { shift(it.gap) }}
         </style>
         <div style="position: relative; width: 100%; height: 100%;">
-            <svg viewBox="$left $top 1 1" style="${play("magcrop-turn")} inset: 0; transform-origin: ${HeroPivot.x * 100}% ${HeroPivot.y * 100}%;"><path d="$shape" fill="$container"/></svg>
-            ${corner("magcrop-lower-left", LOWER_LEFT_CORNER)}
-            ${corner("magcrop-upper-right", UPPER_RIGHT_CORNER)}
+            <div style="${play("magcrop-pulse")}">
+                <svg viewBox="0 0 $GRID $GRID" style="position: absolute; inset: 0;"><path d="$TILE" fill="${TILE_COLOR.css()}"/></svg>
+                ${part("magcrop-magnet", """<g transform="translate($MAGNET_X $MAGNET_Y) rotate($MAGNET_DEGREES) scale($MAGNET_SCALE)"><path d="$MAGNET" fill="${MAGNET_COLOR.css()}"/><path d="$TIPS" fill="${TIPS_COLOR.css()}"/></g>""")}
+                ${part("magcrop-corner", """<path d="$CORNER" fill="none" stroke="${CORNER_COLOR.css()}" stroke-width="$CORNER_WIDTH" stroke-linecap="round" stroke-linejoin="round"/>""")}
+            </div>
         </div>
-    """
+        """
+    }
 }

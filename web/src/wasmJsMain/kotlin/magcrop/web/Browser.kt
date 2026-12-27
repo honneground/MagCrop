@@ -26,6 +26,9 @@ fun onBack(action: () -> Boolean): Unit = js("magcrop.onBack(action)")
 
 fun hideSplash(): Unit = js("magcrop.ready()")
 
+/** Lets the page around the app and the title bar of an installed app follow the theme. */
+fun showTheme(dark: Boolean): Unit = js("magcrop.showTheme(dark)")
+
 fun logWarning(message: String): Unit = js("console.warn(message)")
 
 private fun readItem(key: String): String? = js("localStorage.getItem(key)")

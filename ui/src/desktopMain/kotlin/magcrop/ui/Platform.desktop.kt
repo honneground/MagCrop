@@ -3,7 +3,6 @@ package magcrop.ui
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,4 +22,4 @@ actual fun rememberTick(): () -> Unit = {}
 actual fun Modifier.excludeSystemGestures(): Modifier = this
 
 @Composable
-internal actual fun BusyHero(size: Dp, container: Color, content: Color) = ComposeBusyHero(size, container, content)
+internal actual fun BusyHero(size: Dp) = ComposeBusyHero(size)

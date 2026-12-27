@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runDesktopComposeUiTest
 import java.awt.Color
 import java.awt.image.BufferedImage
@@ -43,10 +44,19 @@ import magcrop.core.CropQuad
 import magcrop.core.CropRect
 import magcrop.core.ImageSize
 import magcrop.core.SnapLevel
+import magcrop.ui.Accent
 import magcrop.ui.CropController
 import magcrop.ui.Editor
+import magcrop.ui.LineShare
 import magcrop.ui.LoupeMode
+import magcrop.ui.LoupeSize
+import magcrop.ui.InstallStep
+import magcrop.ui.Release
 import magcrop.ui.Screen
+import magcrop.ui.ThemeMode
+import magcrop.ui.UpdateCheck
+import magcrop.ui.UpdateStatus
+import magcrop.ui.Updater
 import magcrop.ui.onKey
 
 @OptIn(ExperimentalTestApi::class, InternalComposeUiApi::class)
@@ -76,10 +86,10 @@ class DesktopAppTest {
         return File(folder, name).also { ImageIO.write(image, "png", it) }.path
     }
 
-    private fun test(width: Int = 1100, height: Int = 760, block: DesktopComposeUiTest.(CropController) -> Unit) =
+    private fun test(width: Int = 1100, height: Int = 760, updates: UpdateCheck? = null, block: DesktopComposeUiTest.(CropController) -> Unit) =
         runDesktopComposeUiTest(width, height) {
             val controller = CropController(store, settings, preferences, CoroutineScope(Dispatchers.Swing))
-            setContent { MagCrop(controller, store) {} }
+            setContent { MagCrop(controller, store, updates) {} }
             block(controller)
         }
 
@@ -94,7 +104,7 @@ class DesktopAppTest {
     }
 
     /** Drags with the left mouse button between two image positions, while the whole image is visible. */
-    private fun DesktopComposeUiTest.drag(editor: Editor, from: Offset, to: Offset) {
+    private fun DesktopComposeUiTest.drag(editor: Editor, from: Offset, to: Offset, release: Boolean = true) {
         canvas().performMouseInput {
             val margin = 32 * density
             val image = editor.image.size
@@ -107,7 +117,7 @@ class DesktopAppTest {
             press()
             moveTo(start + slop)
             for (step in 1..20) moveTo(start + slop + (to - from) * scale * (step / 20f))
-            release()
+            if (release) release()
         }
         waitForIdle()
     }
@@ -212,6 +222,83 @@ class DesktopAppTest {
         settings.write("new")
         release.join()
         assertEquals("new", settings.read())
+    }
+
+    /** Pretends to find, download and install version 0.15.0. */
+    private class FakeUpdater(var answer: () -> Release) : Updater {
+        val calls = mutableListOf<String>()
+        var downloaded = false
+        var result: InstallStep = InstallStep.Confirming
+        override val version = "0.14.1"
+        override val canInstall = true
+        override suspend fun findNewest() = answer().also { calls += "find" }
+        override suspend fun download(version: String, onStep: (InstallStep) -> Unit) {
+            calls += "download $version"
+            downloaded = true
+        }
+        override fun hasDownload(version: String) = downloaded
+        override suspend fun install(version: String) = result.also { calls += "install $version" }
+        override fun askForPermission() { calls += "ask" }
+        override fun cleanUp() { downloaded = false }
+        override fun warn(message: String, cause: Throwable) = Unit
+    }
+
+    private fun updateCheck(updater: Updater) =
+        UpdateCheck(updater, SettingsFile(File(folder, "settings/update.txt")), CoroutineScope(Dispatchers.Swing)) { true }
+
+    @Test
+    fun `updates are found in the settings, and only when asked`() {
+        val updater = FakeUpdater { Release("0.14.1") }
+        val updates = updateCheck(updater)
+        test(updates = updates) { controller ->
+            onNodeWithContentDescription("Settings").performClick()
+            waitForIdle()
+            onNodeWithText("Version 0.14.1").performScrollTo().assertIsDisplayed()
+            assertEquals(emptyList(), updater.calls)
+            onNodeWithText("Check for updates").performClick()
+            waitUntil(timeoutMillis = 10_000) { updates.status == UpdateStatus.UpToDate }
+            onNodeWithText("Up to date").assertIsDisplayed()
+            onNodeWithContentDescription("Back").performClick()
+            assertEquals(Screen.Start, controller.screen)
+        }
+    }
+
+    @Test
+    fun `an update can be retried, installed and continued after a restart`() {
+        val updater = FakeUpdater { throw IOException("offline") }
+        val first = updateCheck(updater)
+        test(updates = first) { controller ->
+            runOnUiThread { controller.showSettings() }
+            onNodeWithText("Check for updates").performClick()
+            waitUntil(timeoutMillis = 10_000) { first.status == UpdateStatus.Failed }
+            onNodeWithText("Couldn't check for updates").assertIsDisplayed()
+            updater.answer = { Release("0.15.0", "• Better", "2026-12-27") }
+            onNodeWithText("Try again").performClick()
+            waitUntil(timeoutMillis = 10_000) { first.isShown }
+            onNodeWithText("MagCrop 0.15.0 is available").assertIsDisplayed()
+            picture("update")
+            onNodeWithText("0.14.1 → 0.15.0 · 2026-12-27").assertIsDisplayed()
+            onNodeWithText("• Better").assertIsDisplayed()
+            updater.result = InstallStep.NeedsPermission
+            onNodeWithText("Download and install").performClick()
+            waitUntil(timeoutMillis = 10_000) { first.step == InstallStep.NeedsPermission }
+            onNodeWithText("Allow").performClick()
+        }
+        assertEquals(listOf("find", "download 0.15.0", "install 0.15.0", "ask"), updater.calls)
+        // Android ends the app when the permission is given.
+        updater.calls.clear()
+        updater.result = InstallStep.Confirming
+        val second = updateCheck(updater)
+        test(updates = second) { controller ->
+            waitUntil(timeoutMillis = 10_000) { second.step == InstallStep.Confirming }
+            assertEquals(listOf("download 0.15.0", "install 0.15.0"), updater.calls)
+            onNodeWithText("Later").performClick()
+            runOnUiThread { controller.showSettings() }
+            onNodeWithText("MagCrop 0.15.0 is downloaded").assertIsDisplayed()
+            onNodeWithText("Discard").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 10_000) { !updater.downloaded }
+            onNodeWithText("Check for updates").assertIsDisplayed()
+        }
     }
 
     @Test
@@ -326,7 +413,7 @@ class DesktopAppTest {
         drag(editor, Offset(0f, 120f), Offset(100f, 200f))
         assertEquals(100 to 200, editor.state.crop.left to editor.state.crop.top)
         picture("corners")
-        waitUntil(timeoutMillis = 10_000) { preferences.holds("OFF FINGER true") }
+        waitUntil(timeoutMillis = 10_000) { preferences.holds("OFF FINGER true SYSTEM SYSTEM MEDIUM HALF") }
     }
 
     @Test
@@ -336,6 +423,78 @@ class DesktopAppTest {
             waitUntil(timeoutMillis = 10_000) { controller.settings.snap == SnapLevel.SOFT }
             assertEquals(LoupeMode.MIDDLE, controller.settings.loupe)
             assertTrue(controller.settings.corners)
+            assertEquals(LineShare.HALF, controller.settings.lineShare, "missing in files of older versions")
+        }
+    }
+
+    @Test
+    fun `everything on the settings screen is remembered`() {
+        test { controller ->
+            onNodeWithContentDescription("Settings").performClick()
+            for (name in listOf("Dark", "Strong", "Most", "Finger", "Large", "Drag corners")) onNode(hasText(name) and hasClickAction()).performScrollTo().performClick()
+            onNodeWithContentDescription("Green").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 10_000) { preferences.holds("STRONG FINGER true DARK GREEN LARGE MOST") }
+            onNodeWithText("Stops only at detected edges").assertExists()
+            onNodeWithText("Always the newest version").assertExists()
+        }
+        test { controller ->
+            assertEquals(ThemeMode.DARK, controller.settings.theme)
+            assertEquals(Accent.GREEN, controller.settings.accent)
+            assertEquals(LoupeSize.LARGE, controller.settings.loupeSize)
+        }
+    }
+
+    @Test
+    fun `the settings fit on every window`() {
+        val updates = updateCheck(FakeUpdater { Release("0.14.1") })
+        for ((name, size) in mapOf("phone" to (393 to 1500), "small" to (393 to 760), "narrow" to (320 to 1500), "wide" to (1100 to 760))) test(size.first, size.second, updates) { controller ->
+            runOnUiThread { controller.showSettings() }
+            picture("settings-$name")
+            runOnUiThread {
+                controller.settings.theme = ThemeMode.DARK
+                controller.settings.accent = Accent.ORANGE
+            }
+            picture("settings-$name-dark")
+            runOnUiThread {
+                controller.settings.theme = ThemeMode.LIGHT
+                controller.settings.accent = Accent.SYSTEM
+            }
+            onNodeWithText("GitHub").performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `the loupe can show where the boundary is`() {
+        // The dark bar ends in a line that is only there on the left side.
+        val image = BufferedImage(600, 1000, BufferedImage.TYPE_INT_RGB)
+        image.createGraphics().apply {
+            color = Color(0xF4F4F8)
+            fillRect(0, 0, 600, 1000)
+            color = Color(0x203040)
+            fillRect(0, 0, 200, 120)
+            dispose()
+        }
+        val path = File(folder, "left.png").also { ImageIO.write(image, "png", it) }.path
+        test { controller ->
+            val editor = edit(controller, path)
+            controller.settings.snap = SnapLevel.STRONG
+            val snapper = editor.snapper(CropEdge.TOP, controller.settings)
+            assertEquals(100, snapper.visibleAt(120, 0 until 600))
+            assertEquals(150, snapper.visibleAt(120, 100 until 600))
+            assertNull(snapper.visibleAt(500, 0 until 600))
+            assertNull(snapper.visibleAt(0, 0 until 600))
+            for (mode in LoupeMode.entries) {
+                runOnUiThread {
+                    controller.settings.loupe = mode
+                    controller.settings.loupeSize = LoupeSize.entries[mode.ordinal]
+                }
+                drag(editor, Offset(450f, 0f), Offset(450f, 117f), release = false)
+                assertEquals(120, editor.state.crop.top)
+                picture("loupe-$mode")
+                canvas().performMouseInput { release() }
+                runOnUiThread { editor.state.undo() }
+                waitForIdle()
+            }
         }
     }
 

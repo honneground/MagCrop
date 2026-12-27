@@ -59,6 +59,7 @@ internal fun attract(distance: Float, hold: Float, reach: Float): Float = when {
  *
  * Create a new one for each drag. [start] is the edge's original position, which does not hold it until it has left.
  * [keepsAfter] is true for left and top edges and false for the others, so that half-covered pixels stay outside the crop.
+ * [presence] is the share of the crop that a line inside a picture must fill, with or without gaps.
  */
 public class EdgeSnapper(
     private val detector: EdgeDetector,
@@ -67,6 +68,7 @@ public class EdgeSnapper(
     private val start: Int? = null,
     private val keepsAfter: Boolean? = null,
     private val range: MagnetRange = MagnetRange.Touch,
+    private val presence: Float = 0.5f,
 ) {
     private var held: Int? = null
     private var departed = start == null
@@ -209,11 +211,23 @@ public class EdgeSnapper(
             .map { it to min(it.last, last) - max(it.first, span.first) + 1 }.filter { it.second > 0 }
         val texture = crossed.flatMap { picture ->
             val inside = runs.filter { (run, _) -> run.first >= picture.first - SAME_LINE && run.last <= picture.last + SAME_LINE }
-            if (inside.sumOf { it.second } < length * PRESENCE) inside else emptyList()
+            if (inside.sumOf { it.second } < length * presence) inside else emptyList()
         }
         val kept = runs - texture.toSet()
         if (kept.none { it.second >= length * minRun }) return null
         return if (kept.size == runs.size) line else line.copy(score = line.score * kept.sumOf { it.second } / runs.sumOf { it.second })
+    }
+
+    /** Where along the [span] the boundary at [position] is best seen: the middle of its longest part. Null if there is none. */
+    public fun visibleAt(position: Int, span: IntRange): Int? {
+        // Leaving out half-covered pixels has moved the edge by up to one pixel.
+        val parts = (position - 1..position + 1).filter { it in 1 until length }.flatMap { detector.runs(axis, it) }.ifEmpty {
+            detector.pictures.flatMap { picture ->
+                CropEdge.entries.filter { it.axis == axis && abs(picture[it] - position) <= SAME_LINE }.map(picture::spanAlong)
+            }
+        }
+        return parts.map { max(it.first, span.first)..min(it.last, span.last) }.filterNot { it.isEmpty() }
+            .maxByOrNull { it.last - it.first }?.let { (it.first + it.last + 1) / 2 }
     }
 
     /** Magnets close to each other share the space between them. */
@@ -264,9 +278,6 @@ public class EdgeSnapper(
 
         /** Strength of the border of a picture, as clear as a card's. */
         const val PICTURE_STRENGTH = 0.6f
-
-        /** Share of the crop that a line inside a picture must fill, with or without gaps. */
-        const val PRESENCE = 0.5f
 
         /** Difference in pixels up to which two positions belong to the same line. */
         const val SAME_LINE = 3

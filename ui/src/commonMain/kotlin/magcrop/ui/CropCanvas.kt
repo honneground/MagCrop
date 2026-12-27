@@ -185,8 +185,8 @@ private class Viewport(private val image: ImageSize) {
 /** [halo] surrounds the frame so it stays visible on any image. */
 private class CanvasColors(val frame: Color, val snapped: Color, val halo: Color, val shade: Color)
 
-/** A drag in progress. [touch] is the finger on screen. [sides] are being moved and [snapped] ones are currently held. */
-private class ActiveDrag(val sides: Set<Int>, val touch: Offset, val snapped: Set<Int>, val guides: List<Guide>)
+/** A drag in progress. [touch] is the finger on screen. [sides] are being moved and [snapped] ones are currently held. [boundary] is where the latest one can be seen, in image coordinates. */
+private class ActiveDrag(val sides: Set<Int>, val touch: Offset, val snapped: Set<Int>, val guides: List<Guide>, val boundary: Offset?)
 
 /** Position of the edge among the sides of a [CropQuad]. */
 private val CropEdge.side
@@ -198,7 +198,7 @@ private val CropEdge.side
     }
 
 @Composable
-fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Modifier) {
+fun CropCanvas(editor: Editor, settings: AppSettings, modifier: Modifier = Modifier) {
     val tick = rememberTick()
     val margin = with(LocalDensity.current) { Margin.toPx() }
     val viewport = remember(editor) { Viewport(editor.image.size) }
@@ -290,19 +290,19 @@ fun CropCanvas(editor: Editor, settings: EditorSettings, modifier: Modifier = Mo
         drawShade(viewport.imageBounds, frame, colors.shade)
         drag?.let { drawGuides(it.guides, viewport, colors) }
         drawFrame(frame, editor.state.selected?.side, drag?.snapped.orEmpty(), pulse.value, settings.corners || editor.state.quad != null, colors)
-        drag?.let { drawLoupe(editor, viewport, it, settings.loupe, colors) }
+        drag?.let { drawLoupe(editor, viewport, it, settings, colors) }
     }
 }
 
 /** The part of the crop under the finger. [move] applies a distance in image pixels and tells which sides are held. */
 private class Grab(val sides: Set<Int>, val move: (shift: Offset, pixelsPerDp: Float) -> Held)
-private class Held(val snapped: Set<Int>, val justSnapped: Boolean, val guides: List<Guide> = emptyList())
+private class Held(val snapped: Set<Int>, val justSnapped: Boolean, val guides: List<Guide> = emptyList(), val boundary: Offset? = null)
 
 /** A boundary near a moving edge, in image coordinates. */
 private class Guide(val from: Point, val to: Point, val alpha: Float)
 
 /** Grabs the edge near [point], or both edges near a corner if corners can be dragged. Returns null if there are none. */
-private fun grabEdges(editor: Editor, settings: EditorSettings, corners: List<Offset>, point: Offset, radius: Float, range: MagnetRange): Grab? {
+private fun grabEdges(editor: Editor, settings: AppSettings, corners: List<Offset>, point: Offset, radius: Float, range: MagnetRange): Grab? {
     val frame = Rect(corners[0], corners[2])
     if (!frame.inflate(radius).contains(point)) return null
     val near = listOfNotNull(
@@ -321,7 +321,11 @@ private fun grabEdges(editor: Editor, settings: EditorSettings, corners: List<Of
     )
     val state = editor.state
     val before = state.crop
-    val snappers = edges.associateWith { editor.snapper(it, before[it], range) }
+    val snappers = edges.associateWith { editor.snapper(it, settings, before[it], range) }
+    // Stays the same between two boundaries, so that the loupe does not jump back and forth.
+    val single = edges.singleOrNull()?.takeIf { settings.loupe == LoupeMode.BOUNDARY }
+    fun seen(edge: CropEdge) = snappers.getValue(edge).visibleAt(state.crop[edge], state.crop.spanAlong(edge))
+    var along = single?.let(::seen)
     return Grab(edges.mapTo(HashSet()) { it.side }) { shift, pixelsPerDp ->
         state.selected = edges.first()
         val snapped = HashSet<Int>()
@@ -346,7 +350,12 @@ private fun grabEdges(editor: Editor, settings: EditorSettings, corners: List<Of
                 }
             }
         }
-        Held(snapped, justSnapped, guides)
+        if (single != null && snapped.isNotEmpty()) seen(single)?.let { along = it }
+        val boundary = along?.let {
+            val at = state.crop[single!!].toFloat()
+            if (single.axis == Axis.VERTICAL) Offset(at, it + 0.5f) else Offset(it + 0.5f, at)
+        }
+        Held(snapped, justSnapped, guides, boundary)
     }
 }
 
@@ -361,7 +370,7 @@ private fun nearer(at: Float, low: Float, high: Float, radius: Float, lowEdge: C
 }
 
 /** Grabs the free corner near [point], or else the side near it. */
-private fun grabQuad(editor: Editor, settings: EditorSettings, quad: CropQuad, viewport: Viewport, point: Offset, radius: Float, range: MagnetRange): Grab? {
+private fun grabQuad(editor: Editor, settings: AppSettings, quad: CropQuad, viewport: Viewport, point: Offset, radius: Float, range: MagnetRange): Grab? {
     val corners = viewport.toScreen(quad)
     val corner = corners.indices.minBy { (corners[it] - point).getDistance() }
     val side = corners.indices.minBy { (nearestOnSide(corners, it, point) - point).getDistance() }
@@ -421,7 +430,7 @@ private suspend fun AwaitPointerEventScope.drag(
         if (start == null) continue
         val held = grab.move((change.position - start) / viewport.scale, density / viewport.scale)
         if (held.justSnapped) tick()
-        onDrag(ActiveDrag(grab.sides, change.position, held.snapped, held.guides))
+        onDrag(ActiveDrag(grab.sides, change.position, held.snapped, held.guides, held.boundary))
         change.consume()
     }
 }
@@ -548,20 +557,24 @@ private fun DrawScope.drawGuides(guides: List<Guide>, viewport: Viewport, colors
 private fun DrawScope.drawSide(corners: List<Offset>, side: Int, color: Color, width: Dp) =
     drawLine(color, corners[side], corners[(side + 1) % 4], width.toPx())
 
-/** The loupe shows the corner, the middle of the edge or the part next to the finger, in the top corner opposite the finger so it stays visible. */
-private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: ActiveDrag, mode: LoupeMode, colors: CanvasColors) {
-    val length = (size.minDimension * LOUPE_SHARE).coerceIn(SmallestLoupe.toPx(), LargestLoupe.toPx())
+/**
+ * The loupe is in the top corner opposite the finger, so it stays visible.
+ *
+ * It shows the corner that moves, or else the part of the edge that the user has chosen.
+ */
+private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: ActiveDrag, settings: AppSettings, colors: CanvasColors) {
+    val length = (size.minDimension * LOUPE_SHARE).coerceIn(SmallestLoupe.toPx(), LargestLoupe.toPx()) * settings.loupeSize.factor
     val gap = 12.dp.toPx()
     val left = if (drag.touch.x < size.width / 2) size.width - length - gap else gap
     val box = Rect(Offset(left, gap), Size(length, length))
     val frame = viewport.toScreen(editor.state.shape)
     val corner = frame.indices.firstOrNull { it in drag.sides && (it + 3) % 4 in drag.sides }
     val moving = drag.sides.first()
-    val center = viewport.toImage(
+    val center = drag.boundary ?: viewport.toImage(
         when {
             corner != null -> frame[corner]
-            mode == LoupeMode.MIDDLE -> (frame[moving] + frame[(moving + 1) % 4]) / 2f
-            else -> nearestOnSide(frame, moving, drag.touch)
+            settings.loupe == LoupeMode.FINGER -> nearestOnSide(frame, moving, drag.touch)
+            else -> (frame[moving] + frame[(moving + 1) % 4]) / 2f
         },
     )
     val scale = max(viewport.scale, min(viewport.scale * LOUPE_ZOOM, LoupePixel.toPx()))

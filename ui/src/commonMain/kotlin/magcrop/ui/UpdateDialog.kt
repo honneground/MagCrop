@@ -1,0 +1,126 @@
+package magcrop.ui
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import magcrop.ui.resources.*
+import org.jetbrains.compose.resources.stringResource
+
+/** Tells what is new, and downloads and installs it. */
+@Composable
+fun UpdateDialog(updates: UpdateCheck) {
+    val release = (updates.status as? UpdateStatus.Available)?.release ?: return
+    if (!updates.isShown) return
+    val colors = MaterialTheme.colorScheme
+    BasicAlertDialog(updates::dismiss, Modifier.widthIn(max = 440.dp)) {
+        Surface(shape = MaterialTheme.shapes.extraLargeIncreased, color = colors.surfaceContainerHigh) {
+            Column(Modifier.padding(24.dp).animateContentSize(), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    Arrangement.spacedBy(16.dp),
+                    Alignment.CenterHorizontally,
+                ) {
+                    HeroShape(Res.drawable.ic_download, MaterialShapes.Cookie9Sided, 80.dp, colors.primaryContainer, colors.onPrimaryContainer)
+                    Text(
+                        stringResource(Res.string.update_available, release.version),
+                        style = MaterialTheme.typography.headlineSmallEmphasized,
+                        textAlign = TextAlign.Center,
+                    )
+                    Surface(shape = CircleShape, color = colors.secondaryContainer) {
+                        Text(
+                            listOf("${updates.version} → ${release.version}", release.date).filter { it.isNotEmpty() }.joinToString(" · "),
+                            Modifier.padding(16.dp, 6.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    if (release.notes.isNotEmpty()) {
+                        Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.largeIncreased, colors.surfaceBright) {
+                            Text(release.notes, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                InstallProgress(updates.step, updates.canInstall)
+                Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Actions(updates, release) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Actions(updates: UpdateCheck, release: Release) {
+    val browser = LocalUriHandler.current
+    val step = updates.step
+    when {
+        // The way that always works.
+        !updates.canInstall -> PrimaryAction(stringResource(Res.string.open_release), { browser.openUri(release.page) }, icon = Res.drawable.ic_open)
+        step is InstallStep.Downloading || step == InstallStep.Verifying ->
+            return SecondaryAction(stringResource(Res.string.cancel), updates::cancel, enabled = step is InstallStep.Downloading)
+        step == InstallStep.Restarting -> return
+        step == InstallStep.NeedsPermission -> PrimaryAction(stringResource(Res.string.allow), updates::askForPermission, icon = Res.drawable.ic_open)
+        step is InstallStep.Failed -> {
+            PrimaryAction(stringResource(Res.string.try_again), updates::install, icon = Res.drawable.ic_refresh)
+            TextButton({ browser.openUri(release.page) }, ButtonDefaults.shapes()) { Text(stringResource(Res.string.open_release)) }
+        }
+        else -> PrimaryAction(
+            stringResource(if (updates.isDownloaded) Res.string.install else Res.string.download_install),
+            updates::install,
+            icon = Res.drawable.ic_download,
+        )
+    }
+    TextButton(updates::dismiss, ButtonDefaults.shapes()) { Text(stringResource(Res.string.later)) }
+}
+
+@Composable
+private fun InstallProgress(step: InstallStep, canInstall: Boolean) {
+    val text = when (step) {
+        InstallStep.NotStarted -> if (canInstall) return else stringResource(Res.string.update_by_hand)
+        is InstallStep.Downloading ->
+            if (step.total > 0) stringResource(Res.string.downloading_size, megabytes(step.done), megabytes(step.total)) else stringResource(Res.string.downloading)
+        InstallStep.Verifying -> stringResource(Res.string.verifying)
+        InstallStep.NeedsPermission -> stringResource(Res.string.update_permission)
+        InstallStep.Confirming -> stringResource(Res.string.update_confirming)
+        InstallStep.Restarting -> stringResource(Res.string.update_restarting)
+        is InstallStep.Failed -> stringResource(
+            when (step.reason) {
+                InstallFailure.DOWNLOAD -> Res.string.update_not_downloaded
+                InstallFailure.UNTRUSTED -> Res.string.update_untrusted
+                InstallFailure.REPLACE -> Res.string.update_not_replaced
+            },
+        )
+    }
+    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+        val color = if (step is InstallStep.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+        Text(text, color = color, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        if (step is InstallStep.Downloading && step.total > 0) {
+            val shown by animateFloatAsState((step.done.toFloat() / step.total).coerceIn(0f, 1f), MaterialTheme.motionScheme.slowEffectsSpec())
+            LinearWavyProgressIndicator({ shown.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+        } else if (step is InstallStep.Downloading || step == InstallStep.Verifying) {
+            LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+private fun megabytes(bytes: Long): String = (bytes / 100_000f).roundToInt().let { "${it / 10}.${it % 10}" }

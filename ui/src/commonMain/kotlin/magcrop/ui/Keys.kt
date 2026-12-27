@@ -17,7 +17,7 @@ fun onKey(event: KeyEvent, controller: CropController, onPick: () -> Unit): Bool
     val state = editor?.state
     val command = event.isCtrlPressed || event.isMetaPressed
     val axis = state?.selected?.axis
-    fun move(direction: Int) = editor?.step(direction, controller.settings.snap, if (event.isShiftPressed) 10 else 1)
+    fun move(direction: Int) = editor?.step(direction, controller.settings, if (event.isShiftPressed) 10 else 1)
     when {
         command && event.key == Key.O -> onPick()
         command && event.key == Key.Z && state != null -> state.undo()

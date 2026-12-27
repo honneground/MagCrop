@@ -34,9 +34,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import magcrop.ui.App
 import magcrop.ui.CropController
+import magcrop.ui.InstallStep
 import magcrop.ui.LocalImageStore
 import magcrop.ui.MagCropTheme
 import magcrop.ui.Notice
+import magcrop.ui.UpdateCheck
+import magcrop.ui.UpdateSource
 import magcrop.ui.onKey
 import magcrop.ui.resources.Res
 import magcrop.ui.resources.app_name
@@ -54,10 +57,18 @@ private val extensions = setOf("png", "jpg", "jpeg", "webp", "bmp", "gif")
 fun main(args: Array<String>) = application {
     val scope = rememberCoroutineScope()
     val store = remember { FileStore(File(picturesFolder(), "MagCrop")) }
+    val folder = remember { settingsFolder() }
     val controller = remember {
-        val folder = settingsFolder()
         CropController(store, SettingsFile(File(folder, "saved-crops.txt")), SettingsFile(File(folder, "settings.txt")), scope)
     }
+    val updates = remember {
+        // Not set when started without Gradle or the packaged launcher.
+        val version = System.getProperty("magcrop.version") ?: return@remember null
+        val source = System.getProperty("magcrop.update.source")?.let { UpdateSource.read(File(it)) } ?: UpdateSource()
+        UpdateCheck(DesktopUpdater(version, File(folder, "update"), source), SettingsFile(File(folder, "update.txt")), scope, controller::isIdle)
+    }
+    // The update waits until this program has ended.
+    LaunchedEffect(updates?.step) { if (updates?.step == InstallStep.Restarting) exitApplication() }
     val picker = remember { FilePicker(controller, store, scope) }
     LaunchedEffect(Unit) { controller.open(args.map(::File)) }
     Window(
@@ -71,13 +82,13 @@ fun main(args: Array<String>) = application {
             window.minimumSize = Dimension(420, 560)
             picker.parent = window
         }
-        MagCrop(controller, store, picker::open)
+        MagCrop(controller, store, updates, picker::open)
     }
 }
 
 /** The app with support for dropping files anywhere on it. */
 @Composable
-fun MagCrop(controller: CropController, store: FileStore, onPick: () -> Unit) {
+fun MagCrop(controller: CropController, store: FileStore, updates: UpdateCheck?, onPick: () -> Unit) {
     val target = remember {
         object : DragAndDropTarget {
             override fun onDrop(event: DragAndDropEvent): Boolean {
@@ -88,9 +99,9 @@ fun MagCrop(controller: CropController, store: FileStore, onPick: () -> Unit) {
         }
     }
     CompositionLocalProvider(LocalImageStore provides store) {
-        MagCropTheme {
+        MagCropTheme(controller.settings) {
             Box(Modifier.fillMaxSize().dragAndDropTarget({ it.dragData() is DragData.FilesList }, target)) {
-                App(controller, onPick, Res.string.drop_hint)
+                App(controller, onPick, Res.string.drop_hint, updates)
             }
         }
     }

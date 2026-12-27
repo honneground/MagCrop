@@ -18,6 +18,7 @@ import magcrop.ui.CropController
 import magcrop.ui.LocalImageStore
 import magcrop.ui.MagCropTheme
 import magcrop.ui.Screen
+import magcrop.ui.isDark
 import magcrop.ui.onKey
 import magcrop.ui.resources.Res
 import magcrop.ui.resources.web_hint
@@ -44,7 +45,9 @@ fun main() = ComposeViewport(document.getElementById("app")!!) {
         hideSplash()
     }
     CompositionLocalProvider(LocalImageStore provides store) {
-        MagCropTheme {
+        val dark = controller.settings.isDark()
+        LaunchedEffect(dark) { showTheme(dark) }
+        MagCropTheme(controller.settings) {
             Box(Modifier.fillMaxSize().onKeyEvent { onKey(it, controller, ::pickFiles) }.focusRequester(focus).focusable()) {
                 App(controller, ::pickFiles, Res.string.web_hint)
             }

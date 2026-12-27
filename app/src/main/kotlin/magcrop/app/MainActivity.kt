@@ -2,10 +2,12 @@ package magcrop.app
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.util.AtomicFile
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -15,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVis
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.core.content.IntentCompat
 import androidx.core.util.readText
 import androidx.core.util.writeText
@@ -27,6 +30,8 @@ import magcrop.ui.LocalImageStore
 import magcrop.ui.MagCropTheme
 import magcrop.ui.Screen
 import magcrop.ui.TextFile
+import magcrop.ui.UpdateCheck
+import magcrop.ui.isDark
 import magcrop.ui.resources.Res
 import magcrop.ui.resources.share_hint
 
@@ -42,6 +47,7 @@ class PrivateFile(file: File) : TextFile {
 class CropViewModel(application: Application) : AndroidViewModel(application) {
     val store = GalleryStore(application.contentResolver)
     val controller = CropController(store, PrivateFile(File(application.filesDir, "saved-crops.txt")), PrivateFile(File(application.filesDir, "settings.txt")), viewModelScope)
+    val updates = UpdateCheck(AndroidUpdater(application), PrivateFile(File(application.filesDir, "update.txt")), viewModelScope, controller::isIdle)
 }
 
 class MainActivity : ComponentActivity() {
@@ -56,11 +62,22 @@ class MainActivity : ComponentActivity() {
             val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia(), ::open)
             BackHandler(enabled = controller.screen != Screen.Start, onBack = controller::back)
             CompositionLocalProvider(LocalImageStore provides model.store) {
-                MagCropTheme {
-                    App(controller, { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Res.string.share_hint)
+                val dark = controller.settings.isDark()
+                // The icons of the system bars have to fit the theme of the app.
+                LaunchedEffect(dark) {
+                    val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                    enableEdgeToEdge(style, style)
+                }
+                MagCropTheme(controller.settings) {
+                    App(controller, { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }, Res.string.share_hint, model.updates)
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.updates.onReturn()
     }
 
     override fun onNewIntent(intent: Intent) {

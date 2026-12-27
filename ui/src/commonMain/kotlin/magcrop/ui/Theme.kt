@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
@@ -30,16 +33,36 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
+import com.materialkolor.dynamiccolor.ColorSpec
+import com.materialkolor.dynamicColorScheme
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
-/** Material 3 Expressive, with colours from the wallpaper where the system provides them. */
+/** Whether the app is dark, by the choice of the user or else of the system. */
 @Composable
-fun MagCropTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val colors = systemColorScheme(dark) ?: if (dark) darkColorScheme() else expressiveLightColorScheme()
-    MaterialExpressiveTheme(colorScheme = colors, motionScheme = MotionScheme.expressive(), content = content)
+fun AppSettings.isDark() = when (theme) {
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
 }
+
+/** The colours of Material 3 Expressive that belong to [accent]. */
+@Composable
+internal fun colorsOf(accent: Accent, dark: Boolean): ColorScheme {
+    val system = if (accent == Accent.SYSTEM) systemColorScheme(dark) else null
+    return system ?: remember(accent, dark) {
+        when {
+            accent.seed != null -> dynamicColorScheme(Color(accent.seed), dark, specVersion = ColorSpec.SpecVersion.SPEC_2025)
+            dark -> darkColorScheme()
+            else -> expressiveLightColorScheme()
+        }
+    }
+}
+
+/** Material 3 Expressive in the colours the user has chosen. */
+@Composable
+fun MagCropTheme(settings: AppSettings = remember { AppSettings() }, content: @Composable () -> Unit) =
+    MaterialExpressiveTheme(colorsOf(settings.accent, settings.isDark()), MotionScheme.expressive(), content = content)
 
 /** An icon on a Material shape that springs into place when it appears. */
 @Composable
@@ -59,7 +82,7 @@ fun HeroShape(icon: DrawableResource, polygon: RoundedPolygon, size: Dp, contain
                 }
                 .background(container, shape),
         )
-        Icon(painterResource(icon), null, Modifier.size(size * HERO_ICON_SHARE), tint = content)
+        Icon(painterResource(icon), null, Modifier.size(size * 0.4f), tint = content)
     }
 }
 
@@ -76,16 +99,23 @@ fun PrimaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true, ic
     ) { ActionLabel(text, icon, height) }
 }
 
+/** While [busy], a moving shape takes the place of the icon, and the button does nothing. */
 @Composable
-fun SecondaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+fun SecondaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true, icon: DrawableResource? = null, busy: Boolean = false) {
     val height = ButtonDefaults.MediumContainerHeight
     FilledTonalButton(
-        onClick,
+        { if (!busy) onClick() },
         ButtonDefaults.shapesFor(height),
         Modifier.fillMaxWidth().heightIn(height),
         enabled,
         contentPadding = ButtonDefaults.contentPaddingFor(height),
-    ) { ActionLabel(text, null, height) }
+    ) {
+        if (busy) {
+            LoadingIndicator(Modifier.size(32.dp), LocalContentColor.current)
+            Spacer(Modifier.size(8.dp))
+        }
+        ActionLabel(text, icon, height)
+    }
 }
 
 @Composable

@@ -21,6 +21,7 @@ class Notice(val text: StringResource, val result: String? = null, val count: In
 
 sealed interface Screen {
     data object Start : Screen
+    data object Settings : Screen
     /** [fromStart] tells whether the start screen stays in view meanwhile. */
     data class Loading(val count: Int, val fromStart: Boolean) : Screen
     class Editing(val editor: Editor) : Screen
@@ -39,7 +40,8 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         store.warn("Could not access the saved crops", it)
         notice = Notice(Res.string.saved_crops_failed)
     }
-    val settings = EditorSettings(settingsFile, scope) { store.warn("Could not access the settings", it) }
+    /** For the settings screen, the editor and the theme. */
+    val settings = AppSettings(settingsFile, scope) { store.warn("Could not access the settings", it) }
     private var session: Session? = null
     private var loadJob: Job? = null
 
@@ -105,6 +107,13 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         val current = (screen as? Screen.Finished)?.session ?: return
         load { edit(current, current.openItems.firstOrNull()) }
     }
+
+    fun showSettings() {
+        if (screen == Screen.Start) screen = Screen.Settings
+    }
+
+    /** Whether nothing would be lost if the app closed now. */
+    val isIdle get() = (screen == Screen.Start || screen == Screen.Settings) && !saving
 
     /** Leaves the current screen. Returns to the results if this batch already has some. */
     fun back() {
