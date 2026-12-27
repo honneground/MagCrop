@@ -10,7 +10,7 @@ import kotlin.math.sqrt
  * Finds the board, page or screen around a point in a photo, so one tap can select it at any angle.
  *
  * A straight line alone says little, because writing has lines too. But writing has the same surface on both
- * sides, while a border separates two different ones. The idea comes from AutoCrop2, the project before this one.
+ * sides, while a border separates two different ones. This surface test comes from Between the Lines.
  */
 public class QuadFinder(private val detector: EdgeDetector) {
     private val image = detector.image

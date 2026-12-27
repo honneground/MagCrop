@@ -68,6 +68,14 @@ The code is split into `core` (edge detection and crop calculations), `ui` (scre
 
 Sources and labels for the public screenshots are in `verify/public/`. `samples/` is never committed. To measure errors, put a `labels.csv` in the same folder with lines of `file name,v or h,position[,start,end]`.
 
+## Where perspective selection comes from
+
+MagCrop adapts two ideas from [Between the Lines](https://github.com/honneground/between-the-lines). Comparing the surface on both sides
+of a line helps tell a frame from a stroke. When the photo cuts off one side,
+the other sides help estimate its direction. In MagCrop a tap identifies
+which region to straighten. The [validation record](docs/edge-detection.md)
+shows how this works on generated photos.
+
 ## License
 
 Copyright (C) 2026 honneground. MagCrop is free software under the [GNU General Public License, version 3](LICENSE).
