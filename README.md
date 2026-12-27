@@ -70,7 +70,7 @@ Sources and labels for the public screenshots are in `verify/public/`. `samples/
 
 ## Where perspective selection comes from
 
-MagCrop adapts two ideas from [Between the Lines](https://github.com/honneground/between-the-lines). Comparing the surface on both sides
+MagCrop adapts two ideas from *Between the Lines*. Comparing the surface on both sides
 of a line helps tell a frame from a stroke. When the photo cuts off one side,
 the other sides help estimate its direction. In MagCrop a tap identifies
 which region to straighten. The [validation record](docs/edge-detection.md)
