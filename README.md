@@ -7,6 +7,10 @@ An image cropper for Android, desktop and the web with magnetic edges, tuned for
 - **Tap to select**: a tap selects the card, picture or list row around it, and tapping again steps outwards.
 - **Batches**: decide on the first image and all others reuse its crop. "Snap each" looks up the edges again in every image instead, and lists unclear ones for review.
 - **Perspective**: crop tilted or skewed content, such as a photographed page. Tap it to select it, or drag the corners, which snap to slanted lines. The result is straightened into a rectangle, even if a part of the content lies outside the photo.
+  MagCrop grew out of the perspective correction experiments in
+  [Between the Lines](https://github.com/honneground/between-the-lines).
+  It brings the detection of surface boundaries and the reconstruction of
+  missing edges into a tap-to-crop workflow for photographs.
 - **Saved crops**: keep frequently used crops and apply them to other images of the same size.
 - **Settings**: light and dark themes, main colours, and how snapping and the loupe behave.
 - **Phones, tablets and desktop**: controls move beside the image in wide windows.
@@ -67,14 +71,6 @@ Before publishing a release, put its packages into one folder and run `java scri
 The code is split into `core` (edge detection and crop calculations), `ui` (screens and state shared by all platforms), `app` (Android), `desktop`, `web`, and `verify` (accuracy measurements).
 
 Sources and labels for the public screenshots are in `verify/public/`. `samples/` is never committed. To measure errors, put a `labels.csv` in the same folder with lines of `file name,v or h,position[,start,end]`.
-
-## Where perspective selection comes from
-
-MagCrop adapts two ideas from *Between the Lines*. Comparing the surface on both sides
-of a line helps tell a frame from a stroke. When the photo cuts off one side,
-the other sides help estimate its direction. In MagCrop a tap identifies
-which region to straighten. The [validation record](docs/edge-detection.md)
-shows how this works on generated photos.
 
 ## License
 
