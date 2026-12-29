@@ -10,7 +10,10 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
@@ -331,6 +334,7 @@ class DesktopAppTest {
         val editor = edit(controller, page("a.png"))
         runOnUiThread { controller.settings.snap = SnapLevel.STRONG }
         onNodeWithContentDescription("Perspective").performClick()
+        onNodeWithContentDescription("Drag corners").performClick()
         drag(editor, Offset(0f, 0f), Offset(60f, 200f))
         // Nothing is visible at that place, so the corner goes to where the title bar meets the image border.
         val strong = editor.state.quad!!.corners[0]
@@ -343,6 +347,26 @@ class DesktopAppTest {
         assertTrue(editor.state.quad!!.corners[0].x > 40, "${editor.state.quad}")
         onNodeWithContentDescription("Straighten").assertExists()
         picture("free")
+    }
+
+    @Test
+    fun `perspective mode leaves the choice about corners alone`() = test { controller ->
+        val editor = edit(controller, page("a.png"))
+        runOnUiThread { controller.settings.snap = SnapLevel.OFF }
+        onNodeWithContentDescription("Perspective").performClick()
+        onNodeWithContentDescription("Drag corners").assertIsEnabled().assertIsOff()
+        // A drag near a corner takes one side, which stays parallel.
+        drag(editor, Offset(4f, 0f), Offset(104f, 200f))
+        val (topLeft, topRight) = editor.state.quad!!.corners
+        assertTrue(abs(topLeft.x) < 1 && abs(topLeft.y - 200) < 3 && abs(topRight.y - topLeft.y) < 1, "${editor.state.quad}")
+        runOnUiThread { editor.state.undo() }
+        onNodeWithContentDescription("Drag corners").performClick().assertIsOn()
+        drag(editor, Offset(0f, 0f), Offset(100f, 200f))
+        assertTrue(editor.state.quad!!.corners[0].x > 90 && editor.state.quad!!.corners[1].y < 1, "${editor.state.quad}")
+        // It can be turned off again, and stays as it is when perspective ends.
+        onNodeWithContentDescription("Drag corners").performClick().assertIsOff()
+        onNodeWithContentDescription("Perspective").performClick()
+        onNodeWithContentDescription("Drag corners").assertIsOff()
     }
 
     @Test
@@ -431,7 +455,7 @@ class DesktopAppTest {
     fun `everything on the settings screen is remembered`() {
         test { controller ->
             onNodeWithContentDescription("Settings").performClick()
-            for (name in listOf("Dark", "Strong", "Most", "Finger", "Large", "Drag corners")) onNode(hasText(name) and hasClickAction()).performScrollTo().performClick()
+            for (name in listOf("Dark", "Strong", "Less", "Finger", "Large", "Drag corners")) onNode(hasText(name) and hasClickAction()).performScrollTo().performClick()
             onNodeWithContentDescription("Green").performScrollTo().performClick()
             waitUntil(timeoutMillis = 10_000) { preferences.holds("STRONG FINGER true DARK GREEN LARGE MOST") }
             onNodeWithText("Stops only at detected edges").assertExists()

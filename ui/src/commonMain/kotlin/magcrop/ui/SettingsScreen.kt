@@ -152,7 +152,12 @@ private fun Cropping(settings: AppSettings) = Section(
     },
     { shapes ->
         ChoiceItem(
-            shapes, Res.drawable.ic_lines, Res.string.lines, Res.string.lines_hint,
+            shapes, Res.drawable.ic_lines, Res.string.lines,
+            when (settings.lineShare) {
+                LineShare.QUARTER -> Res.string.lines_quarter_hint
+                LineShare.HALF -> Res.string.lines_half_hint
+                LineShare.MOST -> Res.string.lines_most_hint
+            },
             listOf(LineShare.QUARTER to Res.string.lines_quarter, LineShare.HALF to Res.string.lines_half, LineShare.MOST to Res.string.lines_most),
             settings.lineShare,
         ) { settings.lineShare = it }

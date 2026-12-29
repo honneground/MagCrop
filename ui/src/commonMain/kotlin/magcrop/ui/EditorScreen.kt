@@ -281,9 +281,7 @@ private fun EdgeToolbar(editor: Editor, settings: AppSettings) {
             ),
             settings.loupe,
         ) { settings.loupe = it }
-        // Free corners can always be dragged, so there is nothing to choose.
-        val isFree = state.quad != null
-        FilledTonalIconToggleButton(settings.corners || isFree, { settings.corners = it }, IconButtonDefaults.toggleableShapes(), enabled = !isFree) {
+        FilledTonalIconToggleButton(settings.corners, { settings.corners = it }, IconButtonDefaults.toggleableShapes()) {
             Icon(painterResource(Res.drawable.ic_corners), stringResource(Res.string.drag_corners))
         }
         Spacer(Modifier.width(8.dp))

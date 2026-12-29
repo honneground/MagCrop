@@ -6,7 +6,7 @@ An image cropper for Android, desktop and the web with magnetic edges, tuned for
 - **Loupe**: shows the middle of the edge you drag, the part at your finger, or the place where the boundary is.
 - **Tap to select**: a tap selects the card, picture or list row around it, and tapping again steps outwards.
 - **Batches**: decide on the first image and all others reuse its crop. "Snap each" looks up the edges again in every image instead, and lists unclear ones for review.
-- **Perspective**: crop tilted or skewed content, such as a photographed page. Tap it to select it, or drag the corners, which snap to slanted lines. The result is straightened into a rectangle, even if a part of the content lies outside the photo.
+- **Perspective**: crop tilted or skewed content, such as a photographed page. Tap it to select it, or drag the sides, and the corners too if you turn that on. They snap to slanted lines. The result is straightened into a rectangle, even if a part of the content lies outside the photo.
   MagCrop grew out of the perspective correction experiments in
   [Between the Lines](https://github.com/honneground/between-the-lines).
   It brings the detection of surface boundaries and the reconstruction of

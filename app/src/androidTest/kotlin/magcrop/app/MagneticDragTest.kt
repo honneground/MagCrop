@@ -106,6 +106,7 @@ class MagneticDragTest {
     @Test
     fun freeCornersSnapToATiltedSheet() {
         val editor = showSheet()
+        instrumentation.runOnMainSync { settings.corners = true }
         val away = listOf(Point(-20f, 15f), Point(18f, -20f), Point(20f, 20f), Point(-15f, -20f))
         sheet.forEachIndexed { i, corner -> touch(editor, editor.state.quad!!.corners[i], corner + away[i]) }
         assertOnSheet(editor)
