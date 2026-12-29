@@ -550,11 +550,16 @@ private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: Active
         val enlarged = frame.map { box.center + (viewport.toImage(it) - center) * scale }
         editor.state.quad?.let { quad -> clipPath(outline(enlarged)) { drawBeyond(editor.image, quad, box.center - center * scale, scale) } }
         drawTiles(editor.image.tiles, box.center - center * scale, scale)
+        // What gets cut off is darker, as on the canvas. So the edge can be seen even where no line covers it.
+        drawShade(box, enlarged, colors.shade)
         // Like the frame, the line lies outside the crop. It leaves the middle open.
         val opening = Rect(box.center, length * LOUPE_OPENING / 2)
         clipRect(opening.left, opening.top, opening.right, opening.bottom, ClipOp.Difference) {
             clipPath(outline(enlarged), ClipOp.Difference) {
-                for (side in drag.sides) drawSide(enlarged, side, if (side in drag.snapped) colors.snapped else colors.frame, LineWidth * 2)
+                for (side in drag.sides) {
+                    drawSide(enlarged, side, colors.halo, (LineWidth + HaloWidth) * 2)
+                    drawSide(enlarged, side, if (side in drag.snapped) colors.snapped else colors.frame, LineWidth * 2)
+                }
             }
         }
     }

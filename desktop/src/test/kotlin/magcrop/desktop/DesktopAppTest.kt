@@ -562,6 +562,29 @@ class DesktopAppTest {
     }
 
     @Test
+    fun `the loupe shows what is cut off even without a boundary`() {
+        val image = BufferedImage(600, 1000, BufferedImage.TYPE_INT_RGB)
+        image.createGraphics().apply {
+            color = Color(0xF4F4F8)
+            fillRect(0, 0, 600, 1000)
+            dispose()
+        }
+        val path = File(folder, "plain.png").also { ImageIO.write(image, "png", it) }.path
+        test { controller ->
+            val editor = edit(controller, path)
+            controller.settings.snap = SnapLevel.OFF
+            drag(editor, Offset(450f, 0f), Offset(450f, 300f), release = false)
+            picture("loupe-plain")
+            val canvas = canvas().captureToImage().toAwtImage()
+            // The loupe is at the top left, as the finger is on the right.
+            val center = 12 + ((minOf(canvas.width, canvas.height) * 0.29f).coerceIn(112f, 320f) / 2).toInt()
+            fun brightness(y: Int) = Color(canvas.getRGB(center, y)).green
+            assertTrue(brightness(center + 20) > 230, "what is kept looks as it is")
+            assertTrue(brightness(center - 20) < 150, "what is cut off is darker")
+        }
+    }
+
+    @Test
     fun `keys move the selected edge, undo and go back`() = test { controller ->
         val editor = edit(controller, page("a.png"))
         controller.settings.snap = SnapLevel.SOFT

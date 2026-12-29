@@ -3,7 +3,7 @@
 An image cropper for Android, desktop and the web with magnetic edges, tuned for screenshots. Drag close to a boundary in the image and the crop snaps to it, then apply the same crop to many images at once.
 
 - **Magnetic edges**: clear boundaries in the image attract the edges, and every position in between can be reached. A strong level stops only at boundaries.
-- **Loupe**: shows the middle of the edge you drag, the part at your finger, or the place where the boundary is.
+- **Loupe**: shows the middle of the edge you drag, the part at your finger, or the place where the boundary is. What gets cut off is darker.
 - **The view follows**: when you let go, it moves to the new crop, unless you have zoomed in yourself.
 - **Tap to select**: a tap selects the card, picture or list row around it, and tapping again steps outwards.
 - **Batches**: decide on the first image and all others reuse its crop. "Snap each" looks up the edges again in every image instead, and lists unclear ones for review.
