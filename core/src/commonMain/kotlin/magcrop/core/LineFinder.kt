@@ -38,13 +38,20 @@ private const val MIN_SUPPORT = 0.8f
 private const val THICKNESS = 3
 private const val MAX_LINES = 60
 
+/** Next to a crop, faint borders matter too, and must not lose their place to all the clear lines in a photo. */
+private const val MAX_LINES_IN_PART = 400
+
+/** A part of the image is reduced to about this many pixels along its lines, so that curled paper still looks straight, and to this many across them. */
+private const val PART_SIZE = 160
+private const val PART_DEPTH = 2048
+
 /** Finds the straight boundaries of the whole image, clearest first. */
 internal fun PixelImage.findLines(): List<ImageLine> {
     val factor = max(1, (max(width, height) + WORK_SIZE - 1) / WORK_SIZE)
     val columns = width / factor
     val rows = height / factor
     if (columns < COLUMNS || rows < COLUMNS) return emptyList()
-    val gray = reduced(factor, columns, rows)
+    val gray = reduced(factor, 0, 0, columns, rows)
     val turned = FloatArray(gray.size) { gray[it % rows * columns + it / rows] }
     val tolerance = 2f * factor
     fun scaled(across: Float, along: Float) = Point(across * factor, along * factor)
@@ -53,12 +60,37 @@ internal fun PixelImage.findLines(): List<ImageLine> {
     return (flat + steep).sortedByDescending { it.score }
 }
 
-private fun PixelImage.reduced(factor: Int, columns: Int, rows: Int): FloatArray {
+/**
+ * Finds the boundaries that cross the image near [axis], looking only at [span] in that direction. Clearest first.
+ *
+ * So a border that is short or faint compared with the image is found once the crop is about as wide as it.
+ */
+internal fun PixelImage.findLines(axis: Axis, span: IntRange): List<ImageLine> {
+    val isFlat = axis == Axis.HORIZONTAL
+    val length = if (isFlat) width else height
+    val depth = if (isFlat) height else width
+    val start = span.first.coerceIn(0, length)
+    val covered = min(span.last + 1, length) - start
+    val factor = max(1, max((covered + PART_SIZE - 1) / PART_SIZE, (depth + PART_DEPTH - 1) / PART_DEPTH))
+    val columns = covered / factor
+    val rows = depth / factor
+    if (columns < COLUMNS || rows < COLUMNS) return emptyList()
+    val gray = if (isFlat) reduced(factor, start, 0, columns, rows) else {
+        val upright = reduced(factor, 0, start, rows, columns)
+        FloatArray(upright.size) { upright[it % columns * rows + it / columns] }
+    }
+    fun scaled(along: Float, across: Float) =
+        if (isFlat) Point(start + along * factor, across * factor) else Point(across * factor, start + along * factor)
+    return flatLines(gray, columns, rows, MAX_LINES_IN_PART).map { ImageLine(scaled(it.x1, it.y1), scaled(it.x2, it.y2), it.score, this, 2f * factor) }
+}
+
+/** Average brightness of blocks of [factor] pixels, starting at [originX] and [originY]. */
+private fun PixelImage.reduced(factor: Int, originX: Int, originY: Int, columns: Int, rows: Int): FloatArray {
     // Large blocks do not need every pixel.
     val step = max(1, factor / 4)
     return FloatArray(columns * rows) { index ->
-        val left = index % columns * factor
-        val top = index / columns * factor
+        val left = originX + index % columns * factor
+        val top = originY + index / columns * factor
         var sum = 0
         var count = 0
         for (y in top until top + factor step step) for (x in left until left + factor step step) {
@@ -145,7 +177,7 @@ private class Changes(gray: FloatArray, private val width: Int, val height: Int)
 }
 
 /** Finds the lines that lead from left to right, clearest first. They may cover only a part of the way. */
-private fun flatLines(gray: FloatArray, width: Int, height: Int): List<Segment> {
+private fun flatLines(gray: FloatArray, width: Int, height: Int, limit: Int = MAX_LINES): List<Segment> {
     val changes = Changes(gray, width, height)
     val turns = (width * MAX_SLOPE / SLOPE_STEP).toInt()
     fun slope(turn: Int) = (turn - turns) * SLOPE_STEP.toFloat() / COLUMNS
@@ -160,7 +192,7 @@ private fun flatLines(gray: FloatArray, width: Int, height: Int): List<Segment> 
         changes.measure(middle, slope)
         if (changes.score < MIN_SCORE || changes.support(middle, slope) < MIN_SUPPORT) continue
         found += changes.take(middle, slope)
-        if (found.size == MAX_LINES) break
+        if (found.size == limit) break
     }
     return found
 }

@@ -1,5 +1,6 @@
 package magcrop.core
 
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -45,9 +46,27 @@ public class EdgeDetector(internal val image: PixelImage) {
     /** Straight boundaries at any angle. Takes a moment the first time, see [prepareLines]. */
     internal val lines: List<ImageLine> by lazy { image.findLines() }
 
-    /** Looks for slanted lines in advance, so that the first drag does not have to wait. Can run on another thread. */
-    public fun prepareLines() {
+    /** Looks in advance for the slanted lines that dragging [side] of [crop] needs, so that the drag does not have to wait. Can run on another thread. */
+    public fun prepareLines(crop: CropQuad, side: Int) {
         lines
+        linesAlong(crop, side)
+    }
+
+    // One for each side. Threads may replace each other's lists, which only costs time.
+    @Volatile
+    private var recentLines: List<Pair<Pair<Axis, IntRange>, List<ImageLine>>> = emptyList()
+
+    /** Boundaries that lead roughly along [side] of [crop], found in the part of the image that this side spans. */
+    internal fun linesAlong(crop: CropQuad, side: Int): List<ImageLine> {
+        val from = crop.corners[side]
+        val to = crop.corners[(side + 1) % 4]
+        val axis = if (abs(to.x - from.x) > abs(to.y - from.y)) Axis.HORIZONTAL else Axis.VERTICAL
+        val ends = if (axis == Axis.HORIZONTAL) listOf(from.x, to.x) else listOf(from.y, to.y)
+        val length = if (axis == Axis.HORIZONTAL) image.width else image.height
+        val span = floor(ends.min()).toInt().coerceIn(0, length) until ceil(ends.max()).toInt().coerceIn(0, length)
+        val key = axis to span
+        recentLines.firstOrNull { it.first == key }?.let { return it.second }
+        return image.findLines(axis, span).also { found -> recentLines = (listOf(key to found) + recentLines).take(4) }
     }
 
     /**

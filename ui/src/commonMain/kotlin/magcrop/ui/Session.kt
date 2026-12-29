@@ -154,6 +154,9 @@ class Session(val items: List<BatchItem>) {
 class Editor(val session: Session, val item: BatchItem, val image: LoadedImage, val reviewing: Outcome.Saved? = null) {
     val state = if (reviewing != null) CropState(image.size, reviewing.crop) else session.stateFor(image.size)
     val isBatch get() = session.isBatch && reviewing == null
+
+    /** Which part of the image is on screen. */
+    val viewport = Viewport(image.size)
     private val areas by lazy { AreaFinder(image.detector) }
     private val quads by lazy { QuadFinder(image.detector) }
     private var lastArea: CropShape? = null

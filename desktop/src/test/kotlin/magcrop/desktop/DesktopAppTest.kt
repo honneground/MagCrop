@@ -30,7 +30,6 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import javax.imageio.ImageIO
-import kotlin.math.min
 import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.test.AfterTest
@@ -46,6 +45,7 @@ import magcrop.core.CropEdge
 import magcrop.core.CropQuad
 import magcrop.core.CropRect
 import magcrop.core.ImageSize
+import magcrop.core.Point
 import magcrop.core.SnapLevel
 import magcrop.ui.Accent
 import magcrop.ui.CropController
@@ -106,16 +106,12 @@ class DesktopAppTest {
         return assertIs<Screen.Editing>(controller.screen).editor
     }
 
-    /** Drags with the left mouse button between two image positions, while the whole image is visible. */
-    private fun DesktopComposeUiTest.drag(editor: Editor, from: Offset, to: Offset, release: Boolean = true) {
+    /** Drags with the left mouse button between two image positions. With another [scale], the hand moves as far as it would at that zoom. */
+    private fun DesktopComposeUiTest.drag(editor: Editor, from: Offset, to: Offset, release: Boolean = true, scale: Float = editor.viewport.scale) {
         canvas().performMouseInput {
-            val margin = 32 * density
-            val image = editor.image.size
-            val scale = min((width - 2 * margin) / image.width, (height - 2 * margin) / image.height)
-            val origin = Offset((width - image.width * scale) / 2, (height - image.height * scale) / 2)
             // The first movement only starts the drag and does not count.
             val slop = (to - from).let { it / it.getDistance() } * (viewConfiguration.touchSlop + 1)
-            val start = origin + from * scale
+            val start = editor.viewport.toScreen(Point(from.x, from.y))
             moveTo(start)
             press()
             moveTo(start + slop)
@@ -125,13 +121,10 @@ class DesktopAppTest {
         waitForIdle()
     }
 
-    /** Clicks an image position while the whole image is visible. */
+    /** Clicks an image position. */
     private fun DesktopComposeUiTest.tap(editor: Editor, at: Offset) {
         canvas().performMouseInput {
-            val margin = 32 * density
-            val image = editor.image.size
-            val scale = min((width - 2 * margin) / image.width, (height - 2 * margin) / image.height)
-            click(Offset((width - image.width * scale) / 2, (height - image.height * scale) / 2) + at * scale)
+            click(editor.viewport.toScreen(Point(at.x, at.y)))
         }
     }
 
@@ -400,6 +393,7 @@ class DesktopAppTest {
     fun `the mouse wheel zooms for finer dragging`() = test { controller ->
         val editor = edit(controller, page("a.png"))
         runOnUiThread { controller.settings.snap = SnapLevel.OFF }
+        val scale = editor.viewport.scale
         drag(editor, Offset(300f, 0f), Offset(300f, 300f))
         val whole = editor.state.crop.top
         runOnUiThread { editor.state.undo() }
@@ -408,10 +402,55 @@ class DesktopAppTest {
             repeat(4) { scroll(-1f) }
         }
         // The same hand movement now covers less of the image.
-        drag(editor, Offset(300f, 0f), Offset(300f, 300f))
+        drag(editor, Offset(300f, 0f), Offset(300f, 300f), scale = scale)
         assertEquals(300, whole, "without zoom")
         assertTrue(editor.state.crop.top in 100..200, "zoomed: ${editor.state.crop.top}")
         picture("zoomed")
+    }
+
+    @Test
+    fun `the view follows the crop until the user chooses another one`() = test { controller ->
+        val editor = edit(controller, page("a.png"))
+        val view = editor.viewport
+        runOnUiThread { controller.settings.snap = SnapLevel.OFF }
+        fun DesktopComposeUiTest.isCentered(): Boolean {
+            val canvas = canvas().fetchSemanticsNode().size
+            val crop = editor.state.crop
+            val center = view.toScreen(Point((crop.left + crop.right) / 2f, (crop.top + crop.bottom) / 2f))
+            return abs(center.x - canvas.width / 2f) < canvas.width * 0.1f && abs(center.y - canvas.height / 2f) < canvas.height * 0.1f
+        }
+        val whole = view.scale to view.offset
+        // A small change moves nothing.
+        drag(editor, Offset(300f, 0f), Offset(300f, 20f))
+        assertEquals(whole, view.scale to view.offset)
+        drag(editor, Offset(300f, 20f), Offset(300f, 500f), release = false)
+        assertEquals(whole, view.scale to view.offset, "The image must not move under the finger")
+        canvas().performMouseInput { release() }
+        waitForIdle()
+        assertTrue(view.scale > whole.first * 1.3f && isCentered(), "${view.scale} after ${whole.first}")
+        picture("followed")
+        runOnUiThread { repeat(2) { editor.state.undo() } }
+        waitForIdle()
+        assertEquals(whole, view.scale to view.offset, "back to the whole image")
+        // From now on the user decides.
+        canvas().performMouseInput {
+            moveTo(center)
+            scroll(-1f)
+        }
+        waitForIdle()
+        val chosen = view.scale to view.offset
+        drag(editor, Offset(0f, 500f), Offset(200f, 500f))
+        assertEquals(chosen, view.scale to view.offset)
+        // Zooming out to the whole image hands it back, with the next change.
+        canvas().performMouseInput {
+            moveTo(center)
+            scroll(3f)
+        }
+        waitForIdle()
+        assertTrue(view.scale <= whole.first)
+        runOnUiThread { editor.state.apply(CropRect(100, 200, 300, 500)) }
+        waitForIdle()
+        assertTrue(view.scale > whole.first * 1.5f && isCentered())
     }
 
     @Test

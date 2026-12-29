@@ -181,9 +181,10 @@ class CropQuadTest {
         val photo = boardPhoto()
         val detector = EdgeDetector(photo)
         val borders = CropRect(0, 0, photo.width, photo.height).toQuad().corners.let { c -> c.indices.map { c[it] to c[(it + 1) % 4] } }
-        val visible = borders + detector.lines.map { it.exact.from to it.exact.to }
-        fun Point.isVisible() = visible.count { (a, b) -> distanceToLine(a, b) < 1.5f } > 0
         val start = quad(300, 330, 1330, 330, 1330, 980, 300, 980)
+        val lines = detector.lines + (0..3).flatMap { detector.linesAlong(start, it) }
+        val visible = borders + lines.map { it.exact.from to it.exact.to }
+        fun Point.isVisible() = visible.count { (a, b) -> distanceToLine(a, b) < 1.5f } > 0
         for (index in 0..3) {
             val side = QuadSnapper(detector, QuadHandle.Side(index), start)
             val corner = QuadSnapper(detector, QuadHandle.Corner(index), start)
@@ -194,6 +195,36 @@ class CropQuadTest {
                 val placed = corner.drag(shift, 2f, SnapLevel.STRONG)
                 assertTrue(placed.snapped && placed.quad.corners[index].isVisible(), "Corner $index rests at ${placed.quad.corners[index]}")
             }
+        }
+    }
+
+    @Test
+    fun `strong sides reach a faint border once the crop is about as wide as it`() {
+        // A small poster on a white board above a tiled floor. Its lower part is a little lighter than the board, but dark at the right.
+        val poster = quad(776, 1064, 1040, 1060, 1034, 1394, 778, 1400)
+        val image = BufferedImage(1500, 2000, BufferedImage.TYPE_INT_RGB)
+        image.createGraphics().apply {
+            fun fill(color: Int, vararg at: Int) {
+                this.color = Color(color, color, color)
+                fillPolygon(IntArray(at.size / 2) { at[2 * it] }, IntArray(at.size / 2) { at[2 * it + 1] }, at.size / 2)
+            }
+            fill(190, 0, 0, 1500, 0, 1500, 2000, 0, 2000)
+            for (y in 0 until 900 step 18) fill(60, 0, y, 1500, y, 1500, y + 6, 0, y + 6)
+            for (y in 1460 until 2000 step 18) fill(60, 0, y, 1500, y, 1500, y + 6, 0, y + 6)
+            fill(120, 776, 1064, 1040, 1060, 1034, 1380, 778, 1380)
+            fill(212, 778, 1380, 940, 1376, 940, 1396, 778, 1400)
+            fill(90, 940, 1376, 1034, 1374, 1034, 1394, 940, 1396)
+            dispose()
+        }
+        val random = Random(3)
+        val photo = image.toPixelImage().let { PixelImage(it.width, it.height, IntArray(it.argb.size) { i -> it.argb[i] + (random.nextInt(9) - 4).let { n -> n * 0x10101 } }) }
+        val detector = EdgeDetector(photo)
+        val from = Point(907f, 1700f)
+        fun release(start: CropQuad) = QuadSnapper(detector, QuadHandle.Side(2), start, grabbed = from).drag(Point(0f, 1397f - from.y), 4f, SnapLevel.STRONG).quad
+        val near = release(quad(776, 1064, 1040, 1060, 1040, 1700, 776, 1700))
+        for (corner in near.corners.drop(2)) {
+            val distance = corner.distanceToLine(poster.corners[2], poster.corners[3])
+            assertTrue(distance < 3f, "$corner lies $distance pixels away from the border")
         }
     }
 

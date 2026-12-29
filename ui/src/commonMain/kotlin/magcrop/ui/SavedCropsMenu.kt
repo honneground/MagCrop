@@ -24,10 +24,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.dp
 import kotlin.math.min
 import kotlin.math.roundToInt
-import magcrop.core.CropQuad
-import magcrop.core.CropRect
-import magcrop.core.CropShape
-import magcrop.core.toQuad
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -94,12 +90,6 @@ fun SavedCropsMenu(editor: Editor, saved: SavedCrops) {
         }
     }
 }
-
-private val CropShape.quad
-    get() = when (this) {
-        is CropRect -> toQuad()
-        is CropQuad -> this
-    }
 
 /** A small drawing of where the crop lies in the image. */
 @Composable

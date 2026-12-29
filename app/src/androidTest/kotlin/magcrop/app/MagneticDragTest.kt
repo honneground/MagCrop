@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
-import kotlin.math.min
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -159,12 +158,22 @@ class MagneticDragTest {
         return result
     }
 
-    /** Moves a finger from one image position to another with the whole image on screen. */
+    /** Waits until the view no longer moves and returns its scale. */
+    private fun awaitView(editor: Editor): Float {
+        var scale: Float
+        do {
+            instrumentation.waitForIdleSync()
+            scale = editor.viewport.scale
+            val offset = editor.viewport.offset
+            SystemClock.sleep(100)
+        } while (editor.viewport.scale != scale || editor.viewport.offset != offset)
+        return scale
+    }
+
+    /** Moves a finger from one image position to another. */
     private fun touch(editor: Editor, from: Point, to: Point) {
-        val size = editor.image.size
-        val margin = 32 * density
-        val scale = min((WIDTH - 2 * margin) / size.width, (HEIGHT - 2 * margin) / size.height)
-        val origin = Point(LEFT + (WIDTH - size.width * scale) / 2, TOP + (HEIGHT - size.height * scale) / 2)
+        val scale = awaitView(editor)
+        val origin = editor.viewport.offset.let { Point(LEFT + it.x, TOP + it.y) }
         val distance = from.distanceTo(to) * scale
         val direction = if (distance > 0) (to - from) * (scale / distance) else to - from
         val start = origin + from * scale

@@ -2,7 +2,6 @@ package magcrop.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Canvas
@@ -15,7 +14,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,14 +60,14 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import magcrop.core.Axis
 import magcrop.core.CropEdge
 import magcrop.core.CropQuad
 import magcrop.core.CropRect
-import magcrop.core.CropShape
-import magcrop.core.ImageSize
 import magcrop.core.LineGuide
 import magcrop.core.MagnetRange
 import magcrop.core.Point
@@ -78,12 +76,14 @@ import magcrop.core.QuadSnapper
 import magcrop.core.SnapLevel
 import magcrop.core.get
 import magcrop.core.spanAlong
-import magcrop.core.toQuad
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
 
 private val TouchRadius = 24.dp
 private val Margin = 32.dp
+
+/** The view does not follow the crop closer than this, in dp per image pixel. */
+private val ClosestPixel = 3.dp
 
 /** The loupe takes this share of the shorter side of the canvas, so it grows with the window. */
 private const val LOUPE_SHARE = 0.29f
@@ -118,82 +118,6 @@ private val HeldGuideGap = 6.dp
 /** Size of one image pixel inside the loupe. */
 private val LoupePixel = 6.dp
 
-/** Placement of the image on the canvas: screen = image × [scale] + [offset]. */
-private class Viewport(private val image: ImageSize) {
-    var scale by mutableFloatStateOf(0f)
-        private set
-    var offset by mutableStateOf(Offset.Zero)
-        private set
-    private val whole = Rect(0f, 0f, image.width.toFloat(), image.height.toFloat())
-    private var content = whole
-    private var fitScale = 1f
-    private var fitOffset = Offset.Zero
-    private var area = Size.Zero
-    private var margin = 0f
-
-    fun fit(size: Size, margin: Float) {
-        if (size == area || size.width <= 0f || size.height <= 0f) return
-        area = size
-        this.margin = margin
-        fit()
-        scale = fitScale
-        offset = fitOffset
-    }
-
-    private fun fit() {
-        fitScale = max(0.001f, min((area.width - 2 * margin) / content.width, (area.height - 2 * margin) / content.height))
-        fitOffset = Offset(area.width / 2, area.height / 2) - content.center * fitScale
-    }
-
-    /** Makes room for a crop that reaches beyond the image, unless the user has moved or zoomed the image. */
-    suspend fun makeRoom(crop: CropShape, spec: AnimationSpec<Float>) {
-        val corners = (crop as? CropQuad)?.corners.orEmpty()
-        val next = corners.fold(whole) { it, corner -> Rect(min(it.left, corner.x), min(it.top, corner.y), max(it.right, corner.x), max(it.bottom, corner.y)) }
-        if (next == content) return
-        content = next
-        if (area == Size.Zero) return
-        val untouched = scale == fitScale && offset == fitOffset
-        fit()
-        if (!untouched) return
-        val fromScale = scale
-        val fromOffset = offset
-        try {
-            animate(0f, 1f, animationSpec = spec) { share, _ ->
-                scale = fromScale + (fitScale - fromScale) * share
-                offset = fromOffset + (fitOffset - fromOffset) * share
-            }
-        } finally {
-            // Also when the crop changes again meanwhile, so the image still counts as untouched.
-            scale = fitScale
-            offset = fitOffset
-        }
-    }
-
-    fun transform(centroid: Offset, pan: Offset, zoom: Float, maxScale: Float) {
-        val next = (scale * zoom).coerceIn(fitScale * 0.8f, max(fitScale, maxScale))
-        val anchor = toImage(centroid - pan)
-        scale = next
-        val moved = centroid - anchor * next
-        // Keep the image centre inside the canvas so it cannot get lost.
-        val halfWidth = image.width * next / 2
-        val halfHeight = image.height * next / 2
-        offset = Offset(
-            moved.x.coerceIn(min(-halfWidth, area.width / 2 - 2 * halfWidth), max(area.width - halfWidth, area.width / 2)),
-            moved.y.coerceIn(min(-halfHeight, area.height / 2 - 2 * halfHeight), max(area.height - halfHeight, area.height / 2)),
-        )
-    }
-
-    val imageBounds get() = Rect(offset, Size(image.width * scale, image.height * scale))
-    fun toImage(point: Offset) = (point - offset) / scale
-    fun toScreen(point: Point) = Offset(point.x * scale + offset.x, point.y * scale + offset.y)
-
-    /** The corners of the crop on screen, clockwise from the top left. */
-    fun toScreen(crop: CropShape): List<Offset> = when (crop) {
-        is CropRect -> crop.toQuad()
-        is CropQuad -> crop
-    }.corners.map(::toScreen)
-}
-
 /** [halo] surrounds the frame so it stays visible on any image. */
 private class CanvasColors(val frame: Color, val snapped: Color, val halo: Color, val shade: Color)
 
@@ -213,7 +137,9 @@ private val CropEdge.side
 fun CropCanvas(editor: Editor, settings: AppSettings, modifier: Modifier = Modifier) {
     val tick = rememberTick()
     val margin = with(LocalDensity.current) { Margin.toPx() }
-    val viewport = remember(editor) { Viewport(editor.image.size) }
+    val closest = with(LocalDensity.current) { ClosestPixel.toPx() }
+    val viewport = editor.viewport
+    var isPressed by remember(editor) { mutableStateOf(false) }
     var drag by remember(editor) { mutableStateOf<ActiveDrag?>(null) }
     val description = stringResource(Res.string.editor)
     val scheme = MaterialTheme.colorScheme
@@ -234,14 +160,22 @@ fun CropCanvas(editor: Editor, settings: AppSettings, modifier: Modifier = Modif
     val crop = editor.state.crop
     val shown = listOf(crop.left, crop.top, crop.right, crop.bottom).map { animateFloatAsState(it.toFloat(), glide) }
 
-    // Perspective needs slanted lines. Looking for them takes a moment, so start before the first drag.
-    val isFree = editor.state.quad != null
-    LaunchedEffect(editor, isFree) { if (isFree) withContext(Dispatchers.Default) { editor.image.detector.prepareLines() } }
-
     val shape = editor.state.shape
     val move = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    // Not during a drag, or the image would move under the finger.
-    LaunchedEffect(viewport, shape, drag == null) { if (drag == null) viewport.makeRoom(shape, move) }
+    // Not while a finger is down, or the image would move away from under it.
+    LaunchedEffect(editor, shape, isPressed) {
+        if (isPressed) return@LaunchedEffect
+        viewport.follow(shape, move)
+        if (shape !is CropQuad) return@LaunchedEffect
+        // Perspective needs slanted lines. Looking for them takes a moment, so start before the next drag. The pause lets go of the crops in between while a slider moves.
+        delay(100)
+        withContext(Dispatchers.Default) {
+            for (side in 0..3) {
+                editor.image.detector.prepareLines(shape, side)
+                yield()
+            }
+        }
+    }
 
     val scope = rememberCoroutineScope()
     var selecting: Job? by remember(editor) { mutableStateOf(null) }
@@ -256,26 +190,31 @@ fun CropCanvas(editor: Editor, settings: AppSettings, modifier: Modifier = Modif
                 val maxScale = 24.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    selecting?.cancel()
-                    val frame = viewport.toScreen(editor.state.shape)
-                    val quad = editor.state.quad
-                    val range = if (down.type == PointerType.Mouse) MagnetRange.Mouse else MagnetRange.Touch
-                    val grab = if (quad != null) grabQuad(editor, settings, quad, viewport, down.position, radius, range) else grabEdges(editor, settings, frame, down.position, radius, range)
-                    val finished = grab != null && drag(editor, viewport, grab, down, density, {
-                        tick()
-                        scope.launch {
-                            pulse.snapTo(1f)
-                            pulse.animateTo(0f, fade)
+                    isPressed = true
+                    try {
+                        selecting?.cancel()
+                        val frame = viewport.toScreen(editor.state.shape)
+                        val quad = editor.state.quad
+                        val range = if (down.type == PointerType.Mouse) MagnetRange.Mouse else MagnetRange.Touch
+                        val grab = if (quad != null) grabQuad(editor, settings, quad, viewport, down.position, radius, range) else grabEdges(editor, settings, frame, down.position, radius, range)
+                        val finished = grab != null && drag(editor, viewport, grab, down, density, {
+                            tick()
+                            scope.launch {
+                                pulse.snapTo(1f)
+                                pulse.animateTo(0f, fade)
+                            }
+                        }) { drag = it }
+                        drag = null
+                        if (!finished) {
+                            val moved = transform(viewport, maxScale)
+                            if (!moved && grab == null) {
+                                editor.state.selected = null
+                                val point = viewport.toImage(down.position)
+                                selecting = scope.launch { if (editor.selectArea(Point(point.x, point.y))) tick() }
+                            }
                         }
-                    }) { drag = it }
-                    drag = null
-                    if (!finished) {
-                        val moved = transform(viewport, maxScale)
-                        if (!moved && grab == null) {
-                            editor.state.selected = null
-                            val point = viewport.toImage(down.position)
-                            selecting = scope.launch { if (editor.selectArea(Point(point.x, point.y))) tick() }
-                        }
+                    } finally {
+                        isPressed = false
                     }
                 }
             }
@@ -291,7 +230,7 @@ fun CropCanvas(editor: Editor, settings: AppSettings, modifier: Modifier = Modif
                     }
                 }
             }
-            .onSizeChanged { viewport.fit(it.toSize(), margin) },
+            .onSizeChanged { viewport.fit(it.toSize(), margin, closest) },
     ) {
         if (viewport.scale == 0f) return@Canvas
         val frame = editor.state.quad?.let(viewport::toScreen) ?: shown.map { it.value }.let { (left, top, right, bottom) ->
@@ -395,7 +334,7 @@ private fun grabQuad(editor: Editor, settings: AppSettings, quad: CropQuad, view
     }
     val sides = if (handle is QuadHandle.Corner) setOf(corner, (corner + 3) % 4) else setOf(side)
     val grabbed = (handle as? QuadHandle.Side)?.let { viewport.toImage(nearestOnSide(corners, it.index, point)) }?.let { Point(it.x, it.y) }
-    val snapper = QuadSnapper(editor.image.detector, handle, quad, range, grabbed)
+    val snapper = QuadSnapper(editor.image.detector, handle, quad, range, grabbed, settings.lineShare.share)
     return Grab(sides) { offset, pixelsPerDp ->
         val shift = Point(offset.x, offset.y)
         val result = snapper.drag(shift, pixelsPerDp, settings.snap)

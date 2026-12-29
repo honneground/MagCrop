@@ -27,6 +27,8 @@ public data class LineGuide(val from: Point, val to: Point)
  *
  * Create a new one for each drag. [start] is the crop from before the drag, which does not hold the handle until it has left.
  * [grabbed] is where the finger took hold of a side.
+ *
+ * [presence] is the share of a side that a line must fill at the strong level if it does not stand out in the whole image.
  */
 public class QuadSnapper(
     private val detector: EdgeDetector,
@@ -34,6 +36,7 @@ public class QuadSnapper(
     private val start: CropQuad,
     private val range: MagnetRange = MagnetRange.Touch,
     private val grabbed: Point? = null,
+    private val presence: Float = 0.5f,
 ) {
     private val image = detector.image
     private val size = ImageSize(image.width, image.height)
@@ -122,10 +125,44 @@ public class QuadSnapper(
         val height = size.height.toFloat()
         val corners = listOf(Point(0f, 0f), Point(width, 0f), Point(width, height), Point(0f, height))
         val borders = corners.indices.map { ImageLine(corners[it], corners[(it + 1) % 4], Float.MAX_VALUE, null, 0f) }
-        return (borders + detector.lines).filter { line ->
+        val whole = (borders + detector.lines).filter { line ->
             val direction = (line.to - line.from).unit()
             max(abs(direction dot side), abs(direction dot upright)) >= SAME_DIRECTION
         }
+        // Looking at the whole image misses borders that are short or faint next to it, but not next to the crop.
+        val shortest = start.corners[index].distanceTo(start.corners[(index + 1) % 4]) * presence
+        val parts = detector.linesAlong(start, index)
+        val near = parts.filter { it.visibleLength(parts) >= shortest }
+        return whole.filter { line -> near.none { it.isSameAs(line) } } + near.filter { line -> borders.none { it.isSameAs(line) } }
+    }
+
+    /**
+     * How much of this line and its continuation can be seen, given all [parts] of lines around it. A border falls into
+     * several parts where the content beside it changes between lighter and darker than what lies behind.
+     */
+    private fun ImageLine.visibleLength(parts: List<ImageLine>): Float {
+        val unit = (to - from).unit()
+        val ranges = parts.filter { part -> listOf(part.from, part.to).all { abs(unit cross (it - from)) <= SAME_LINE } }
+            .map { part -> listOf(part.from, part.to).map { (it - from) dot unit }.let { it.min() to it.max() } }
+            .sortedBy { it.first }
+        var length = 0f
+        var end = Float.NEGATIVE_INFINITY
+        for ((first, last) in ranges) {
+            length += max(0f, last - max(first, end))
+            end = max(end, last)
+        }
+        return length
+    }
+
+    /** Whether both lines follow the same boundary. Two results for it would make the crop tremble between them. */
+    private fun ImageLine.isSameAs(other: ImageLine): Boolean {
+        val unit = (to - from).unit()
+        val length = from.distanceTo(to)
+        // Compare where both can be seen.
+        val ends = listOf(other.from, other.to).map { ((it - from) dot unit).coerceIn(0f, length) }
+        if (abs(ends[0] - ends[1]) < min(length, other.from.distanceTo(other.to)) / 2) return false
+        val direction = other.to - other.from
+        return ends.all { abs(direction.unit() cross (from + unit * it - other.from)) <= SAME_LINE }
     }
 
     private fun restsOfSide(index: Int): List<Rest> = linesAlong(index).mapNotNull { line ->
@@ -266,6 +303,9 @@ public class QuadSnapper(
     private companion object {
         /** Differences up to this many pixels are measuring errors. */
         const val SAME_PLACE = 1.5f
+
+        /** Roughly measured lines are the same up to this many pixels apart. */
+        const val SAME_LINE = 6f
 
         /** Shortest part of a side to look at. */
         const val MIN_SIDE = 80f
