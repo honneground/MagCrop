@@ -14,13 +14,13 @@ import java.util.regex.Pattern;
  *
  * Run it from the root of the project: java scripts/SignRelease.java <folder>
  *
- * It uses the key that signs the Android app, which is this machine's debug key.
+ * It uses a key of its own, which every version since 0.15.0 knows. The Android app is signed with another one.
  */
 class SignRelease {
     public static void main(String[] args) throws Exception {
         var folder = Path.of(args[0]);
-        var keyFile = Path.of(System.getProperty("user.home"), ".android", "debug.keystore");
-        // Every debug key has this password.
+        var keyFile = Path.of(System.getProperty("user.home"), ".magcrop", "updates.keystore");
+        // It began as a debug key, and all of those have this password. What protects it is that the file stays private.
         var password = "android".toCharArray();
         var store = KeyStore.getInstance(keyFile.toFile(), password);
         var alias = "androiddebugkey";

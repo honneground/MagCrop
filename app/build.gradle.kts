@@ -1,7 +1,13 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("plugin.compose")
 }
+
+/** Where the release key is and its password. Kept outside of the project, and missing on most machines. */
+val signing = File(System.getProperty("user.home"), ".magcrop/signing.properties").takeIf { it.isFile }
+    ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
     namespace = "magcrop.app"
@@ -14,9 +20,18 @@ android {
         applicationId = "io.github.honneground.magcrop"
         minSdk = 29
         targetSdk = 36
-        versionCode = 26
+        versionCode = 27
         versionName = providers.gradleProperty("magcrop.version").get()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        if (signing != null) create("release") {
+            storeFile = File(signing.getProperty("storeFile"))
+            storePassword = signing.getProperty("password")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("password")
+        }
     }
 
     buildTypes {
@@ -24,8 +39,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // Signed with this machine's debug key for personal testing. Use a dedicated key before a real release.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without the key, the package stays unsigned, so that one with another key is never published by mistake.
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 

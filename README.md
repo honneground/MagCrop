@@ -58,7 +58,7 @@ A single result is downloaded right away, and a batch as one ZIP archive. After 
 
 Requires JDK 17 or later and the Android SDK (platform 37.2, build tools 37.0.0). Set the SDK location with `sdk.dir` in `local.properties`.
 
-- `./gradlew :app:assembleRelease`: builds `app/build/outputs/apk/release/app-release.apk`, signed with this machine's debug key.
+- `./gradlew :app:assembleRelease`: builds `app/build/outputs/apk/release/app-release.apk`, signed with the release key described in `~/.magcrop/signing.properties`. Without that file, the package is `app-release-unsigned.apk`.
 - `./gradlew :desktop:run`: starts the desktop version.
 - `./gradlew :desktop:createDistributable`: builds a portable folder with its own Java runtime in `desktop/build/compose/binaries/main/app/`. Needs a JDK that includes `jpackage`.
 - `./gradlew :desktop:test`: tests the desktop version without opening a window.
