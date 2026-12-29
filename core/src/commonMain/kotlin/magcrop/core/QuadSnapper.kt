@@ -43,6 +43,12 @@ public class QuadSnapper(
     private val room = start.room(size)
     private var last = start
     private var held: CropQuad? = null
+
+    /** Whether [held] follows a boundary that was traced, which is more reliable than a line that is only near the crop. */
+    private var heldBoundary = false
+
+    /** The same for what [snap] has found last. */
+    private var isBoundary = false
     private var signalled: CropQuad? = null
     private var departed = false
 
@@ -61,17 +67,20 @@ public class QuadSnapper(
         if (distance(free, start) > reach) departed = true
         val previous = held
         val found = snap(free, reach)
-            ?.takeIf { it.isUsable() && it in room && distance(it, free) <= reach && (departed || distance(it, start) > SAME_PLACE) }
+            ?.takeIf { it.isUsable() && it in room && gap(it, free) <= reach && (departed || distance(it, start) > SAME_PLACE) }
+        val isBetter = isBoundary && !heldBoundary
         val next = when {
-            previous == null || distance(previous, free) > reach -> found
+            found != null && isBetter -> found
+            previous == null || gap(previous, free) > reach -> found
             found == null -> previous
             // The same line measured again differs a little. Keeping the first result avoids trembling.
             distance(found, previous) <= SAME_PLACE -> previous
-            distance(found, free) + min(pixelsPerDp, distance(found, previous) / 8) < distance(previous, free) -> found
+            gap(found, free) + min(pixelsPerDp, distance(found, previous) / 8) < gap(previous, free) -> found
             else -> previous
         }
+        if (next !== previous) heldBoundary = isBoundary
         held = next
-        val distance = next?.let { distance(it, free) } ?: 0f
+        val distance = next?.let { gap(it, free) } ?: 0f
         val snapped = next != null && distance <= hold
         val signals = snapped && next != signalled
         if (snapped) signalled = next else if (next == null) signalled = null
@@ -130,39 +139,23 @@ public class QuadSnapper(
             max(abs(direction dot side), abs(direction dot upright)) >= SAME_DIRECTION
         }
         // Looking at the whole image misses borders that are short or faint next to it, but not next to the crop.
-        val shortest = start.corners[index].distanceTo(start.corners[(index + 1) % 4]) * presence
-        val parts = detector.linesAlong(start, index)
-        val near = parts.filter { it.visibleLength(parts) >= shortest }
+        val near = boundariesAlong(index).map { ImageLine(it.from, it.to, it.score, null, 0f) }
         return whole.filter { line -> near.none { it.isSameAs(line) } } + near.filter { line -> borders.none { it.isSameAs(line) } }
     }
 
-    /**
-     * How much of this line and its continuation can be seen, given all [parts] of lines around it. A border falls into
-     * several parts where the content beside it changes between lighter and darker than what lies behind.
-     */
-    private fun ImageLine.visibleLength(parts: List<ImageLine>): Float {
-        val unit = (to - from).unit()
-        val ranges = parts.filter { part -> listOf(part.from, part.to).all { abs(unit cross (it - from)) <= SAME_LINE } }
-            .map { part -> listOf(part.from, part.to).map { (it - from) dot unit }.let { it.min() to it.max() } }
-            .sortedBy { it.first }
-        var length = 0f
-        var end = Float.NEGATIVE_INFINITY
-        for ((first, last) in ranges) {
-            length += max(0f, last - max(first, end))
-            end = max(end, last)
-        }
-        return length
-    }
+    /** Boundaries next to the crop that can be seen along enough of side [index]. */
+    private fun boundariesAlong(index: Int) = detector.boundariesAlong(start, index).filter { it.share >= presence }
 
-    /** Whether both lines follow the same boundary. Two results for it would make the crop tremble between them. */
+    /** Whether both lines follow the same boundary, or one of them is a poor measurement of it. Two results for it would make the crop tremble between them. */
     private fun ImageLine.isSameAs(other: ImageLine): Boolean {
         val unit = (to - from).unit()
         val length = from.distanceTo(to)
         // Compare where both can be seen.
         val ends = listOf(other.from, other.to).map { ((it - from) dot unit).coerceIn(0f, length) }
         if (abs(ends[0] - ends[1]) < min(length, other.from.distanceTo(other.to)) / 2) return false
-        val direction = other.to - other.from
-        return ends.all { abs(direction.unit() cross (from + unit * it - other.from)) <= SAME_LINE }
+        val direction = (other.to - other.from).unit()
+        val gaps = ends.map { direction cross (from + unit * it - other.from) }
+        return gaps.all { abs(it) <= SAME_LINE } || gaps[0] * gaps[1] < 0 && gaps.all { abs(it) <= CROSSING_LINE }
     }
 
     private fun restsOfSide(index: Int): List<Rest> = linesAlong(index).mapNotNull { line ->
@@ -231,6 +224,16 @@ public class QuadSnapper(
         }
     }
 
+    /** How far the handle is from where it rests. A side turns to its boundary by itself, so only its middle has to come close. */
+    private fun gap(a: CropQuad, b: CropQuad): Float = when (handle) {
+        is QuadHandle.Corner -> distance(a, b)
+        is QuadHandle.Side -> {
+            fun middle(quad: CropQuad) = (quad.corners[handle.index] + quad.corners[(handle.index + 1) % 4]) * 0.5f
+            val along = (a.corners[(handle.index + 1) % 4] - a.corners[handle.index]).unit()
+            abs(along cross (middle(b) - middle(a)))
+        }
+    }
+
     /** Null if the crop would become unusable. */
     private fun move(shift: Point): CropQuad? = when (handle) {
         is QuadHandle.Corner -> {
@@ -266,8 +269,11 @@ public class QuadSnapper(
             val from = quad.corners[handle.index]
             val to = quad.corners[(handle.index + 1) % 4]
             val along = to - from
+            val known = boundariesAlong(handle.index).mapNotNull { withSide(quad, handle.index, it.from, it.to - it.from) }
+                .minByOrNull { gap(it, quad) }?.takeIf { gap(it, quad) <= reach && distance(it, quad) <= reach * MOST_TURNED }
+            isBoundary = known != null
             // The ends are often rounded or belong to another side.
-            image.findLine(from + along * 0.08f, to - along * 0.08f, reach, reach)
+            known ?: image.findLine(from + along * 0.08f, to - along * 0.08f, reach, reach)
                 ?.let { withSide(quad, handle.index, it.from, it.to - it.from) }
         }
     }
@@ -307,12 +313,18 @@ public class QuadSnapper(
         /** Roughly measured lines are the same up to this many pixels apart. */
         const val SAME_LINE = 6f
 
+        /** Lines that cross each other within the crop are the same up to this many pixels apart. */
+        const val CROSSING_LINE = 25f
+
         /** Shortest part of a side to look at. */
         const val MIN_SIDE = 80f
 
         /** How much a line may turn away from the current side, as a slope. */
         const val MAX_TURN = 0.3f
         const val FINE_REACH = 3f
+
+        /** The ends of a side may be this many times further from its boundary than its middle, as the side turns to it. */
+        const val MOST_TURNED = 3f
 
         /** Smallest cosine between a side and a line it can lie on, about 30 degrees. */
         const val SAME_DIRECTION = 0.87f

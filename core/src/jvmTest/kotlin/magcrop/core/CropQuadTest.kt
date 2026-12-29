@@ -182,8 +182,7 @@ class CropQuadTest {
         val detector = EdgeDetector(photo)
         val borders = CropRect(0, 0, photo.width, photo.height).toQuad().corners.let { c -> c.indices.map { c[it] to c[(it + 1) % 4] } }
         val start = quad(300, 330, 1330, 330, 1330, 980, 300, 980)
-        val lines = detector.lines + (0..3).flatMap { detector.linesAlong(start, it) }
-        val visible = borders + lines.map { it.exact.from to it.exact.to }
+        val visible = borders + detector.lines.map { it.exact.from to it.exact.to } + (0..3).flatMap { detector.boundariesAlong(start, it) }.map { it.from to it.to }
         fun Point.isVisible() = visible.count { (a, b) -> distanceToLine(a, b) < 1.5f } > 0
         for (index in 0..3) {
             val side = QuadSnapper(detector, QuadHandle.Side(index), start)

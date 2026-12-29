@@ -166,8 +166,7 @@ fun CropCanvas(editor: Editor, settings: AppSettings, modifier: Modifier = Modif
     LaunchedEffect(editor, shape, isPressed) {
         if (isPressed) return@LaunchedEffect
         viewport.follow(shape, move)
-        if (shape !is CropQuad) return@LaunchedEffect
-        // Perspective needs slanted lines. Looking for them takes a moment, so start before the next drag. The pause lets go of the crops in between while a slider moves.
+        // Looking for leaning boundaries takes a moment, so start before the next drag. The pause lets go of the crops in between while a slider moves.
         delay(100)
         withContext(Dispatchers.Default) {
             for (side in 0..3) {
@@ -286,24 +285,25 @@ private fun grabEdges(editor: Editor, settings: AppSettings, corners: List<Offse
             val raw = before[edge] + if (edge.axis == Axis.VERTICAL) shift.x else shift.y
             val result = snappers.getValue(edge).drag(raw, pixelsPerDp, state.crop.spanAlong(edge), settings.snap, editor.limits(edge))
             state.move(edge, result.position)
-            if (result.snapped && state.crop[edge] == result.position) {
-                snapped += edge.side
+            val isHeld = result.snapped && state.crop[edge] == result.position
+            if (isHeld) {
+                if (result.matches) snapped += edge.side
                 if (result.justSnapped) justSnapped = true
             }
             if (settings.snap != SnapLevel.OFF) {
                 val span = state.crop.spanAlong(edge)
-                val isHeld = edge.side in snapped
                 for (magnet in snappers.getValue(edge).magnets(result.position.toFloat(), pixelsPerDp, span, GuideRange.value, settings.snap)) {
                     if (isHeld && abs(magnet.position - result.position) < HeldGuideGap.value * pixelsPerDp) continue
                     val near = 1 - abs(magnet.position - result.position) / (GuideRange.value * pixelsPerDp)
                     val at = magnet.position.toFloat()
                     val from = if (edge.axis == Axis.VERTICAL) Point(at, span.first.toFloat()) else Point(span.first.toFloat(), at)
                     val to = if (edge.axis == Axis.VERTICAL) Point(at, span.last + 1f) else Point(span.last + 1f, at)
-                    guides += Guide(from, to, near.coerceIn(0f, 1f) * (0.5f + magnet.strength / 2).coerceAtMost(1f) * if (isHeld) HELD_GUIDE_ALPHA else 1f)
+                    val line = magnet.line ?: LineGuide(from, to)
+                    guides += Guide(line.from, line.to, near.coerceIn(0f, 1f) * (0.5f + magnet.strength / 2).coerceAtMost(1f) * if (isHeld) HELD_GUIDE_ALPHA else 1f)
                 }
             }
         }
-        if (single != null && snapped.isNotEmpty()) seen(single)?.let { along = it }
+        if (single != null && (snapped.isNotEmpty() || justSnapped)) seen(single)?.let { along = it }
         val boundary = along?.let {
             val at = state.crop[single!!].toFloat()
             if (single.axis == Axis.VERTICAL) Offset(at, it + 0.5f) else Offset(it + 0.5f, at)

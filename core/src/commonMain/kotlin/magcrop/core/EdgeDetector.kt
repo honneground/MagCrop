@@ -46,27 +46,49 @@ public class EdgeDetector(internal val image: PixelImage) {
     /** Straight boundaries at any angle. Takes a moment the first time, see [prepareLines]. */
     internal val lines: List<ImageLine> by lazy { image.findLines() }
 
-    /** Looks in advance for the slanted lines that dragging [side] of [crop] needs, so that the drag does not have to wait. Can run on another thread. */
-    public fun prepareLines(crop: CropQuad, side: Int) {
-        lines
-        linesAlong(crop, side)
+    /** Looks in advance for the leaning boundaries that dragging [side] of [crop] needs, so that the drag does not have to wait. Can run on another thread. */
+    public fun prepareLines(crop: CropShape, side: Int) {
+        when (crop) {
+            // The sides of a free crop start at the top.
+            is CropRect -> CropEdge.entries[(side + 1) % 4].let { boundaries(it.axis, crop.spanAlong(it), UPRIGHT) }
+            is CropQuad -> {
+                lines
+                boundariesAlong(crop, side)
+            }
+        }
     }
 
-    // One for each side. Threads may replace each other's lists, which only costs time.
-    @Volatile
-    private var recentLines: List<Pair<Pair<Axis, IntRange>, List<ImageLine>>> = emptyList()
+    private class Search(val axis: Axis, val span: IntRange, val maxSlope: Float, val found: List<Boundary>)
 
-    /** Boundaries that lead roughly along [side] of [crop], found in the part of the image that this side spans. */
-    internal fun linesAlong(crop: CropQuad, side: Int): List<ImageLine> {
+    // One for each side, and some more for corners. Threads may replace each other's lists, which only costs time.
+    @Volatile
+    private var searches: List<Search> = emptyList()
+
+    /**
+     * Boundaries that lead roughly along [axis] through [span], see [findBoundaries].
+     *
+     * While a corner moves, the span changes all the time. If it need not be [exact], a search for almost the same span is good enough.
+     */
+    internal fun boundaries(axis: Axis, span: IntRange, maxSlope: Float, exact: Boolean = true): List<Boundary> {
+        val recent = searches
+        fun Search.fits(): Boolean {
+            val common = min(span.last, this.span.last) - max(span.first, this.span.first) + 1
+            val whole = max(span.last, this.span.last) - min(span.first, this.span.first) + 1
+            return axis == this.axis && maxSlope == this.maxSlope && common >= whole * ALMOST_SAME
+        }
+        recent.firstOrNull { it.axis == axis && it.span == span && it.maxSlope == maxSlope }?.let { return it.found }
+        if (!exact) recent.firstOrNull { it.fits() }?.let { return it.found }
+        return image.findBoundaries(axis, span, maxSlope).also { searches = (listOf(Search(axis, span, maxSlope, it)) + recent).take(8) }
+    }
+
+    /** Boundaries at any angle that lead roughly along [side] of [crop], found in the part of the image that this side spans. */
+    internal fun boundariesAlong(crop: CropQuad, side: Int): List<Boundary> {
         val from = crop.corners[side]
         val to = crop.corners[(side + 1) % 4]
         val axis = if (abs(to.x - from.x) > abs(to.y - from.y)) Axis.HORIZONTAL else Axis.VERTICAL
         val ends = if (axis == Axis.HORIZONTAL) listOf(from.x, to.x) else listOf(from.y, to.y)
-        val length = if (axis == Axis.HORIZONTAL) image.width else image.height
-        val span = floor(ends.min()).toInt().coerceIn(0, length) until ceil(ends.max()).toInt().coerceIn(0, length)
-        val key = axis to span
-        recentLines.firstOrNull { it.first == key }?.let { return it.second }
-        return image.findLines(axis, span).also { found -> recentLines = (listOf(key to found) + recentLines).take(4) }
+        val length = crossLength(axis)
+        return boundaries(axis, floor(ends.min()).toInt().coerceIn(0, length) until ceil(ends.max()).toInt().coerceIn(0, length), SLANTED)
     }
 
     /**
@@ -390,7 +412,14 @@ public class EdgeDetector(internal val image: PixelImage) {
         return sum > 0
     }
 
-    private companion object {
+    internal companion object {
+        /** How far the boundaries for upright and for free crops may lean, in pixels per pixel. */
+        const val UPRIGHT = 0.1f
+        const val SLANTED = 0.7f
+
+        /** Share of two spans that must be common to use the same search for both. */
+        private const val ALMOST_SAME = 0.85f
+
         /** Number of pixels averaged together. */
         const val BLOCK = 8
 
