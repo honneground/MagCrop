@@ -2,10 +2,12 @@ package magcrop.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -57,7 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -160,12 +161,7 @@ private fun EditorActions(editor: Editor, settings: AppSettings, plan: List<Pair
     Column(Modifier.widthIn(max = MaxActionWidth).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             val quad = latestQuad(editor.state)
-            val motion = MaterialTheme.motionScheme
-            AnimatedVisibility(
-                editor.state.quad != null,
-                enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
-                exit = shrinkVertically(motion.defaultEffectsSpec()) + fadeOut(motion.fastEffectsSpec()),
-            ) {
+            Unfold(editor.state.quad != null) {
                 // The space below belongs to it, so that nothing jumps when it comes and goes.
                 if (quad != null) Box(Modifier.padding(bottom = 16.dp)) { TiltSlider(editor.state, quad) }
             }
@@ -206,16 +202,20 @@ private fun BatchHint(editor: Editor, plan: List<Pair<BatchItem, CropShape?>>) {
         if (skipped > 0) stringResource(Res.string.skip_hint, skipped) else null,
         if (unreadable > 0) stringResource(Res.string.unreadable_hint, unreadable) else null,
     )
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Text(
-            hints.joinToString(" · "),
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (skipped + unreadable > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+    val motion = MaterialTheme.motionScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        val color by animateColorAsState(
+            if (skipped + unreadable > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            motion.defaultEffectsSpec(),
         )
+        Swap(hints.joinToString(" · "), Modifier.weight(1f), Alignment.CenterStart) { Text(it, style = MaterialTheme.typography.bodyMedium, color = color) }
         val snapEach = editor.session.snapEach
-        if (canSnapEach) {
-            FilledTonalToggleButton(snapEach, { editor.session.snapEach = it }) { Text(stringResource(Res.string.snap_each)) }
+        AnimatedVisibility(
+            canSnapEach,
+            enter = expandHorizontally(motion.defaultEffectsSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkHorizontally(motion.defaultEffectsSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            FilledTonalToggleButton(snapEach, { editor.session.snapEach = it }, Modifier.padding(start = 12.dp)) { Text(stringResource(Res.string.snap_each)) }
         }
     }
 }
@@ -266,13 +266,14 @@ private fun BatchGrid(editor: Editor, plan: List<Pair<BatchItem, CropShape?>>, o
 @Composable
 private fun BatchThumbnail(item: BatchItem, current: Boolean, included: Boolean, onSelect: (BatchItem) -> Unit, modifier: Modifier) {
     val shape = if (current) MaterialTheme.shapes.largeIncreased else MaterialTheme.shapes.medium
+    val opacity by animateFloatAsState(if (included) 1f else 0.35f, MaterialTheme.motionScheme.defaultEffectsSpec())
     Thumbnail(
         item.source,
         stringResource(Res.string.thumbnail, item.index + 1),
         modifier
             .clip(shape)
             .then(if (current) Modifier.border(4.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
-            .alpha(if (included) 1f else 0.35f)
+            .alpha(opacity.coerceIn(0f, 1f))
             .selectable(selected = current, role = Role.RadioButton) { onSelect(item) },
     )
 }
@@ -332,7 +333,7 @@ private fun <T> ChoiceMenu(label: StringResource, icon: DrawableResource, active
     var open by remember { mutableStateOf(false) }
     Box {
         FilledTonalIconToggleButton(active, { open = true }, IconButtonDefaults.toggleableShapes()) {
-            Icon(painterResource(icon), stringResource(label))
+            Swap(icon) { Icon(painterResource(it), stringResource(label)) }
         }
         DropdownMenu(open, { open = false }, shape = MaterialTheme.shapes.large) {
             for (choice in choices) {
@@ -361,7 +362,7 @@ private fun <T> ChoiceMenu(label: StringResource, icon: DrawableResource, active
 
 /** Moves the selected edge to the next boundary when snapping is strong, and pixel by pixel otherwise. */
 @Composable
-private fun RowScope.EdgeButtons(editor: Editor, settings: AppSettings) {
+private fun EdgeButtons(editor: Editor, settings: AppSettings) {
     val state = editor.state
     val strong = settings.snap == SnapLevel.STRONG
     val edge = state.selected
@@ -375,21 +376,23 @@ private fun RowScope.EdgeButtons(editor: Editor, settings: AppSettings) {
         else -> if (sideways) Res.string.nudge_right else Res.string.nudge_down
     }
     StepButton(back, if (sideways) 0f else 90f, edge != null) { editor.step(-1, settings) }
-    ToolbarLabel(
-        when (edge) {
-            null -> stringResource(Res.string.select_edge)
-            CropEdge.LEFT -> stringResource(Res.string.edge_left, state.crop[edge])
-            CropEdge.TOP -> stringResource(Res.string.edge_top, state.crop[edge])
-            CropEdge.RIGHT -> stringResource(Res.string.edge_right, state.crop[edge])
-            CropEdge.BOTTOM -> stringResource(Res.string.edge_bottom, state.crop[edge])
-        },
-    )
+    Swap(edge) {
+        ToolbarLabel(
+            when (it) {
+                null -> stringResource(Res.string.select_edge)
+                CropEdge.LEFT -> stringResource(Res.string.edge_left, state.crop[it])
+                CropEdge.TOP -> stringResource(Res.string.edge_top, state.crop[it])
+                CropEdge.RIGHT -> stringResource(Res.string.edge_right, state.crop[it])
+                CropEdge.BOTTOM -> stringResource(Res.string.edge_bottom, state.crop[it])
+            },
+        )
+    }
     StepButton(forward, if (sideways) 180f else 270f, edge != null) { editor.step(1, settings) }
 }
 
 /** Turns the crop by a tenth of a degree. */
 @Composable
-private fun RowScope.TiltButtons(state: CropState, quad: CropQuad) {
+private fun TiltButtons(state: CropState, quad: CropQuad) {
     StepButton(Res.string.turn_left, 0f) { state.rotate(-0.1f) }
     val tenths = (quad.tilt * 10).roundToInt()
     ToolbarLabel(stringResource(Res.string.tilt, "${if (tenths < 0) "−" else ""}${abs(tenths) / 10}.${abs(tenths) % 10}"))
@@ -397,17 +400,18 @@ private fun RowScope.TiltButtons(state: CropState, quad: CropQuad) {
 }
 
 @Composable
-private fun RowScope.ToolbarLabel(text: String) = Text(
+private fun ToolbarLabel(text: String) = Text(
     text,
-    Modifier.align(Alignment.CenterVertically).width(72.dp),
+    Modifier.width(72.dp),
     style = MaterialTheme.typography.labelLargeEmphasized,
     textAlign = TextAlign.Center,
 )
 
 @Composable
 private fun StepButton(description: StringResource, rotation: Float, enabled: Boolean = true, onClick: () -> Unit) {
+    val turned = animateFloatAsState(rotation, MaterialTheme.motionScheme.fastSpatialSpec())
     IconButton(onClick, IconButtonDefaults.shapes(), enabled = enabled) {
-        Icon(painterResource(Res.drawable.ic_chevron), stringResource(description), Modifier.rotate(rotation))
+        Icon(painterResource(Res.drawable.ic_chevron), stringResource(description), Modifier.graphicsLayer { rotationZ = turned.value })
     }
 }
 

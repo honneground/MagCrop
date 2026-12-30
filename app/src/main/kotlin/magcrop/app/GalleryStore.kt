@@ -12,6 +12,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
@@ -25,12 +26,16 @@ import magcrop.core.EdgeDetector
 import magcrop.core.EdgeMemory
 import magcrop.core.ImageSize
 import magcrop.core.PixelImage
+import magcrop.ui.DEFAULT_FOLDER
 import magcrop.ui.Exported
+import magcrop.ui.FolderUnavailableException
 import magcrop.ui.ImageStore
 import magcrop.ui.ImageTooLargeException
 import magcrop.ui.LoadedImage
 import magcrop.ui.Tile
 import magcrop.ui.UnreadableImageException
+import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.text.SimpleDateFormat
@@ -39,27 +44,33 @@ import java.util.Locale
 
 private const val TILE_SIZE = 4096
 private const val JPEG_QUALITY = 95
-private const val FOLDER = "Pictures/MagCrop"
 private const val EXIF_DATE = "yyyy:MM:dd HH:mm:ss"
 private const val THUMBNAIL_SIZE = 256
 private const val PREVIEW_SIZE = 2048
 
-/** Reads images from content URIs and saves results to the gallery. */
+/** Reads images from content URIs and saves results to the gallery, or to another folder that the user has chosen. */
 class GalleryStore(private val resolver: ContentResolver) : ImageStore {
     override fun readSize(image: String) = resolver.readSize(image.toUri())
 
     override fun load(image: String) = checkMemory { resolver.loadImage(image.toUri()) }
 
-    override fun export(image: String, crop: CropShape, memory: EdgeMemory?) = checkMemory { resolver.exportCrop(image.toUri(), crop, memory) }
+    override fun export(image: String, crop: CropShape, memory: EdgeMemory?, folder: String?) =
+        checkMemory { resolver.exportCrop(image.toUri(), crop, memory, folder?.toUri()) }
 
     override fun delete(image: String): Boolean {
         val uri = image.toUri()
         return try {
-            resolver.delete(uri, null, null)
+            if (DocumentsContract.isTreeUri(uri)) DocumentsContract.deleteDocument(resolver, uri) else resolver.delete(uri, null, null)
             true
         } catch (e: SecurityException) {
             warn("Could not delete", e)
             !resolver.exists(uri) // The user may already have deleted it in the gallery.
+        } catch (e: FileNotFoundException) {
+            warn("Could not delete", e)
+            !resolver.exists(uri)
+        } catch (e: IllegalArgumentException) {
+            warn("Could not delete", e)
+            !resolver.exists(uri)
         }
     }
 
@@ -182,9 +193,17 @@ private fun losslessWebp() =
     // On older versions, quality 100 means lossless.
     if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP
 
-fun ContentResolver.exists(uri: Uri): Boolean = query(uri, null, null, null, null)?.use { it.count > 0 } ?: false
+fun ContentResolver.exists(uri: Uri): Boolean =
+    try {
+        query(uri, null, null, null, null)?.use { it.count > 0 } ?: false
+    } catch (_: IllegalArgumentException) {
+        false // How a missing file in a chosen folder is reported.
+    } catch (_: SecurityException) {
+        true // There is no way to tell.
+    }
 
-private fun ContentResolver.exportCrop(source: Uri, reference: CropShape, memory: EdgeMemory?): Exported {
+/** Saves to the gallery, or to [folder] if there is one. */
+private fun ContentResolver.exportCrop(source: Uri, reference: CropShape, memory: EdgeMemory?, folder: Uri?): Exported {
     val format = formatFor(readBounds(source).outMimeType)
     val full = decodeUpright(source)
     val found = memory?.find(full.toDetector())
@@ -194,25 +213,75 @@ private fun ContentResolver.exportCrop(source: Uri, reference: CropShape, memory
         is CropQuad -> full.straightened(crop)
     }
 
-    val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, freeName("${baseName(source)}_crop", format.extension))
-        put(MediaStore.Images.Media.MIME_TYPE, format.mime)
-        put(MediaStore.Images.Media.RELATIVE_PATH, FOLDER)
-        put(MediaStore.Images.Media.IS_PENDING, 1)
-    }
-    val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    val target = insert(collection, values) ?: throw IOException("Cannot create a file in the gallery")
+    val base = "${baseName(source)}_crop"
+    val encoded = encode(cropped, format)
     try {
-        val written = (openOutputStream(target) ?: throw IOException("Cannot write $target"))
-            .use { cropped.compress(format.compress, format.quality, it) }
-        if (!written) throw IOException("Cannot encode as ${format.mime}")
-        writeDate(target)
-        update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+        val target = if (folder != null) createIn(folder, base, format) else createInGallery(base, format)
+        try {
+            (openOutputStream(target) ?: throw IOException("Cannot write $target")).use { output -> encoded.inputStream().use { it.copyTo(output) } }
+            if (folder == null) update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+        } catch (e: Throwable) {
+            if (folder != null) DocumentsContract.deleteDocument(this, target) else delete(target, null, null)
+            throw e
+        }
         return Exported(target.toString(), crop, found?.unsure.orEmpty())
+    } finally {
+        encoded.delete()
+    }
+}
+
+/** Writes to a temporary file first, because not every folder allows changing the date in a file that is already there. */
+private fun encode(bitmap: Bitmap, format: Format): File {
+    val file = File.createTempFile("result", ".${format.extension}")
+    try {
+        if (!file.outputStream().use { bitmap.compress(format.compress, format.quality, it) }) throw IOException("Cannot encode as ${format.mime}")
+        writeDate(file)
+        return file
     } catch (e: Throwable) {
-        delete(target, null, null)
+        file.delete()
         throw e
     }
+}
+
+/** The new file stays hidden from other apps until it is complete. */
+private fun ContentResolver.createInGallery(base: String, format: Format): Uri {
+    val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    val column = MediaStore.MediaColumns.DISPLAY_NAME
+    val taken = HashSet<String>()
+    query(collection, arrayOf(column), "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND $column LIKE ?", arrayOf("$DEFAULT_FOLDER/", "$base%"), null)
+        ?.use { while (it.moveToNext()) taken += it.getString(0) }
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, freeName(base, format, taken))
+        put(MediaStore.Images.Media.MIME_TYPE, format.mime)
+        put(MediaStore.Images.Media.RELATIVE_PATH, DEFAULT_FOLDER)
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+    }
+    return insert(collection, values) ?: throw IOException("Cannot create a file in the gallery")
+}
+
+/** Creates a file in a [folder] that the user has chosen. */
+private fun ContentResolver.createIn(folder: Uri, base: String, format: Format): Uri =
+    try {
+        val id = DocumentsContract.getTreeDocumentId(folder)
+        val taken = HashSet<String>()
+        val children = query(DocumentsContract.buildChildDocumentsUriUsingTree(folder, id), arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+        (children ?: throw FolderUnavailableException(folder.toString())).use { while (it.moveToNext()) taken += it.getString(0) }
+        DocumentsContract.createDocument(this, DocumentsContract.buildDocumentUriUsingTree(folder, id), format.mime, freeName(base, format, taken))
+            ?: throw FolderUnavailableException(folder.toString())
+    } catch (e: SecurityException) {
+        throw FolderUnavailableException(folder.toString(), e)
+    } catch (e: FileNotFoundException) {
+        throw FolderUnavailableException(folder.toString(), e)
+    } catch (e: IllegalArgumentException) {
+        throw FolderUnavailableException(folder.toString(), e)
+    }
+
+/** What the user calls a chosen [folder]. */
+fun ContentResolver.folderName(folder: Uri): String {
+    val id = DocumentsContract.getTreeDocumentId(folder)
+    // Such as "primary:Pictures/Crops", or with the number of a memory card at the front.
+    if (folder.authority == "com.android.externalstorage.documents" && !id.endsWith(':')) return id.removePrefix("primary:").replace(':', '/')
+    return queryColumn(DocumentsContract.buildDocumentUriUsingTree(folder, id), DocumentsContract.Document.COLUMN_DISPLAY_NAME) { getString(it) } ?: id
 }
 
 private fun Bitmap.straightened(crop: CropQuad): Bitmap {
@@ -236,17 +305,11 @@ private fun ContentResolver.baseName(uri: Uri): String {
         ?: SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(dateTaken(uri) ?: System.currentTimeMillis()))
 }
 
-/** Numbers duplicate names. The system does this too but fails after 32, so find a free name here. */
-private fun ContentResolver.freeName(base: String, extension: String): String {
-    val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    val column = MediaStore.MediaColumns.DISPLAY_NAME
-    val taken = HashSet<String>()
-    query(collection, arrayOf(column), "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND $column LIKE ?", arrayOf("$FOLDER/", "$base%"), null)
-        ?.use { while (it.moveToNext()) taken += it.getString(0) }
-    return generateSequence(0) { it + 1 }
-        .map { if (it == 0) "$base.$extension" else "$base ($it).$extension" }
+/** Numbers duplicate names. The system does this too but fails after 32, so find a name here that is not [taken]. */
+private fun freeName(base: String, format: Format, taken: Set<String>): String =
+    generateSequence(0) { it + 1 }
+        .map { if (it == 0) "$base.${format.extension}" else "$base ($it).${format.extension}" }
         .first { it !in taken }
-}
 
 /** Falls back to the modification time when there is no capture time. */
 private fun ContentResolver.dateTaken(uri: Uri): Long? =
@@ -254,17 +317,15 @@ private fun ContentResolver.dateTaken(uri: Uri): Long? =
         ?: queryColumn(uri, MediaStore.MediaColumns.DATE_MODIFIED) { getLong(it) * 1000 }?.takeIf { it > 0 }
 
 /** Dates the result to now, when it was cropped, and not to when the original was taken. */
-private fun ContentResolver.writeDate(target: Uri) {
+private fun writeDate(target: File) {
     val now = Date()
     val date = SimpleDateFormat(EXIF_DATE, Locale.US).format(now)
     // Without a time zone the gallery may not be able to place the image in time.
     val offset = SimpleDateFormat("XXX", Locale.US).format(now).replace("Z", "+00:00")
-    openFileDescriptor(target, "rw")?.use { file ->
-        ExifInterface(file.fileDescriptor).apply {
-            for (tag in listOf(ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED)) setAttribute(tag, date)
-            for (tag in listOf(ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED)) setAttribute(tag, offset)
-            saveAttributes()
-        }
+    ExifInterface(target).apply {
+        for (tag in listOf(ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED)) setAttribute(tag, date)
+        for (tag in listOf(ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED)) setAttribute(tag, offset)
+        saveAttributes()
     }
 }
 

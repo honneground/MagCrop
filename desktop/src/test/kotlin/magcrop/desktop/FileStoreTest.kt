@@ -13,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -21,6 +22,7 @@ import magcrop.core.CropRect
 import magcrop.core.ImageSize
 import magcrop.core.Point
 import magcrop.core.toQuad
+import magcrop.ui.FolderUnavailableException
 import magcrop.ui.UnreadableImageException
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
@@ -100,6 +102,19 @@ class FileStoreTest {
         // No temporary files stay behind.
         assertEquals(files.map { it.name }.toSet(), results.list().orEmpty().toSet())
         assertTrue(File(png).exists())
+    }
+
+    @Test
+    fun `a chosen folder is used, and never replaced by another one`() {
+        val path = write(noise(40, 40), "photo.png")
+        val crop = CropRect(0, 0, 20, 20)
+        val chosen = File(folder, "my crops").apply { mkdir() }
+        val files = List(2) { File(store.export(path, crop, folder = chosen.path).result) }
+        assertEquals(listOf("photo_crop.png", "photo_crop (1).png").map { File(chosen, it) }, files)
+        assertEquals(2, chosen.list().orEmpty().size)
+        chosen.deleteRecursively()
+        assertFailsWith<FolderUnavailableException> { store.export(path, crop, folder = chosen.path) }
+        assertFalse(chosen.exists() || results.exists())
     }
 
     @Test

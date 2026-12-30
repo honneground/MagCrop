@@ -13,7 +13,9 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -52,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.toSize
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -155,12 +159,27 @@ fun CropCanvas(editor: Editor, settings: AppSettings, modifier: Modifier = Modif
     val pulse = remember(editor) { Animatable(0f) }
     val fade = MaterialTheme.motionScheme.slowEffectsSpec<Float>()
 
-    // Strongly snapping edges jump between boundaries. A short glide shows where they went.
-    val glide: AnimationSpec<Float> = if (drag != null && settings.snap == SnapLevel.STRONG) MaterialTheme.motionScheme.fastEffectsSpec() else snap()
-    val crop = editor.state.crop
-    val shown = listOf(crop.left, crop.top, crop.right, crop.bottom).map { animateFloatAsState(it.toFloat(), glide) }
-
     val shape = editor.state.shape
+    val motion = MaterialTheme.motionScheme
+    val glide: AnimationSpec<Float> = when {
+        // Strongly snapping edges jump between boundaries. A short glide shows where they went.
+        drag != null && settings.snap == SnapLevel.STRONG -> motion.fastEffectsSpec()
+        // Stays right at the finger.
+        isPressed || editor.state.isTilting -> snap()
+        // Shows where the crop went when an area is tapped, a change undone or a saved crop used.
+        else -> motion.defaultEffectsSpec()
+    }
+    val shown = key(editor) { shape.quad.corners.map { animateFloatAsState(it.x, glide) to animateFloatAsState(it.y, glide) } }
+
+    // What belongs to a drag stays a little longer to disappear.
+    var latest by remember(editor) { mutableStateOf<ActiveDrag?>(null) }
+    drag?.let { latest = it }
+    val presence = animateFloatAsState(if (drag != null) 1f else 0f, motion.fastEffectsSpec())
+    val isAway by remember { derivedStateOf { presence.value <= 0f } }
+    var width by remember { mutableStateOf(0) }
+    val loupeSide = animateFloatAsState(if ((latest?.touch?.x ?: 0f) < width / 2) 1f else 0f, if (isAway) snap() else motion.defaultSpatialSpec())
+    val corners = animateFloatAsState(if (settings.corners) 1f else 0f, motion.defaultEffectsSpec())
+
     val move = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     // Not while a finger is down, or the image would move away from under it.
     LaunchedEffect(editor, shape, isPressed) {
@@ -229,19 +248,30 @@ fun CropCanvas(editor: Editor, settings: AppSettings, modifier: Modifier = Modif
                     }
                 }
             }
-            .onSizeChanged { viewport.fit(it.toSize(), margin, closest) },
+            .onSizeChanged {
+                width = it.width
+                viewport.fit(it.toSize(), margin, closest)
+            },
     ) {
         if (viewport.scale == 0f) return@Canvas
-        val frame = editor.state.quad?.let(viewport::toScreen) ?: shown.map { it.value }.let { (left, top, right, bottom) ->
-            listOf(Point(left, top), Point(right, top), Point(right, bottom), Point(left, bottom)).map(viewport::toScreen)
-        }
+        val frame = shown.map { (x, y) -> viewport.toScreen(Point(x.value, y.value)) }
+        val held = presence.value.coerceIn(0f, 1f)
         editor.state.quad?.let { quad -> clipPath(outline(frame)) { drawBeyond(editor.image, quad, viewport.offset, viewport.scale) } }
         drawTiles(editor.image.tiles, viewport.offset, viewport.scale)
         drawShade(viewport.imageBounds, frame, colors.shade)
-        drag?.let { drawGuides(it.guides, viewport, colors) }
-        drawFrame(frame, editor.state.selected?.side, drag, settings.corners, colors)
-        drag?.let { drawLoupe(editor, viewport, it, settings, pulse.value, colors) }
+        latest?.let { if (held > 0f) drawGuides(it.guides, viewport, held, colors) }
+        drawFrame(frame, editor.state.selected?.side, drag, latest?.sides.orEmpty(), held, corners.value.coerceIn(0f, 1f), colors)
+        latest?.let { if (held > 0f) appearing(held) { drawLoupe(editor, viewport, it, loupeSide.value, settings, pulse.value, colors) } }
     }
+}
+
+/** Draws [content] with this [opacity]. */
+private inline fun DrawScope.appearing(opacity: Float, content: () -> Unit) {
+    if (opacity >= 1f) return content()
+    val canvas = drawContext.canvas
+    canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = opacity })
+    content()
+    canvas.restore()
 }
 
 /** The part of the crop under the finger. [move] applies a distance in image pixels and tells which sides are held. */
@@ -477,19 +507,21 @@ private fun DrawScope.drawShade(image: Rect, corners: List<Offset>, color: Color
  * and nothing that is kept gets covered. Lines are drawn twice as wide, because their inner half is cut off.
  *
  * Sides that move are as thin as possible, to show what they are next to. Being held only changes their color.
+ * The handles of the sides that are [moving] shrink as [held] goes from 0 to 1, and those of the corners grow with [brackets].
  */
-private fun DrawScope.drawFrame(corners: List<Offset>, selected: Int?, drag: ActiveDrag?, showCorners: Boolean, colors: CanvasColors) =
+private fun DrawScope.drawFrame(corners: List<Offset>, selected: Int?, drag: ActiveDrag?, moving: Set<Int>, held: Float, brackets: Float, colors: CanvasColors) =
     clipPath(outline(corners), ClipOp.Difference) {
         for ((color, extra) in listOf(colors.halo to HaloWidth, colors.frame to 0.dp)) {
             drawPath(outline(corners), color, style = Stroke(((LineWidth + extra) * 2).toPx()))
-            drawHandles(corners, color, ((HandleWidth + extra) * 2).toPx(), showCorners, drag?.sides.orEmpty())
+            drawHandles(corners, color, ((HandleWidth + extra) * 2).toPx(), brackets, moving, held)
             if (selected != null && drag == null) drawSide(corners, selected, color, (SelectedWidth + extra) * 2)
         }
         for (side in drag?.snapped.orEmpty()) drawSide(corners, side, colors.snapped, LineWidth * 2)
     }
 
-/** A short bar in the middle of each side that is long enough, plus corner brackets if corners can be dragged. Sides that are [moving] have none. */
-private fun DrawScope.drawHandles(corners: List<Offset>, color: Color, thickness: Float, showCorners: Boolean, moving: Set<Int>) {
+/** A short bar in the middle of each side that is long enough, plus corner brackets if corners can be dragged. Sides that are [moving] have none while they are [held]. */
+private fun DrawScope.drawHandles(corners: List<Offset>, color: Color, thickness: Float, brackets: Float, moving: Set<Int>, held: Float) {
+    fun shareOf(vararg sides: Int) = if (sides.any { it in moving }) 1f - held else 1f
     val sides = corners.indices.map { corners[(it + 1) % 4] - corners[it] }
     val length = min(16.dp.toPx(), sides.minOf { it.getDistance() } / 3)
     for (i in corners.indices) {
@@ -500,23 +532,25 @@ private fun DrawScope.drawHandles(corners: List<Offset>, color: Color, thickness
             lineTo(corners[i].x, corners[i].y)
             (corners[i] + after * length).let { lineTo(it.x, it.y) }
         }
-        if (showCorners && i !in moving && (i + 3) % 4 !in moving) drawPath(bracket, color, style = Stroke(thickness, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        if (i !in moving && sides[i].getDistance() > (if (showCorners) 96.dp else 48.dp).toPx()) {
+        val bracketShare = brackets * shareOf(i, (i + 3) % 4)
+        if (bracketShare > 0f) drawPath(bracket, color, style = Stroke(thickness * bracketShare, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val barShare = shareOf(i)
+        if (barShare > 0f && sides[i].getDistance() > lerp(48.dp, 96.dp, brackets).toPx()) {
             val middle = corners[i] + sides[i] / 2f
-            val half = after * (if (showCorners) 10.dp else 16.dp).toPx()
-            drawLine(color, middle - half, middle + half, thickness, StrokeCap.Round)
+            val half = after * lerp(16.dp, 10.dp, brackets).toPx()
+            drawLine(color, middle - half, middle + half, thickness * barShare, StrokeCap.Round)
         }
     }
 }
 
 /** Shows where the moving edges can snap to. Magnets get clearer as the edge comes closer. Only the edge itself takes the color for being held. */
-private fun DrawScope.drawGuides(guides: List<Guide>, viewport: Viewport, colors: CanvasColors) {
+private fun DrawScope.drawGuides(guides: List<Guide>, viewport: Viewport, opacity: Float, colors: CanvasColors) {
     for (guide in guides) {
         val from = viewport.toScreen(guide.from)
         val to = viewport.toScreen(guide.to)
         // A dark rim keeps the light line visible on light content.
-        drawLine(colors.halo.copy(alpha = colors.halo.alpha * guide.alpha), from, to, (LineWidth + HaloWidth * 2).toPx())
-        drawLine(colors.frame.copy(alpha = guide.alpha), from, to, LineWidth.toPx())
+        drawLine(colors.halo.copy(alpha = colors.halo.alpha * guide.alpha * opacity), from, to, (LineWidth + HaloWidth * 2).toPx())
+        drawLine(colors.frame.copy(alpha = guide.alpha * opacity), from, to, LineWidth.toPx())
     }
 }
 
@@ -524,14 +558,14 @@ private fun DrawScope.drawSide(corners: List<Offset>, side: Int, color: Color, w
     drawLine(color, corners[side], corners[(side + 1) % 4], width.toPx())
 
 /**
- * The loupe is in the top corner opposite the finger, so it stays visible.
+ * The loupe is in the top corner opposite the finger, so it stays visible. [side] goes from 0 at the left to 1 at the right.
  *
  * It shows the corner that moves, or else the part of the edge that the user has chosen.
  */
-private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: ActiveDrag, settings: AppSettings, pulse: Float, colors: CanvasColors) {
+private fun DrawScope.drawLoupe(editor: Editor, viewport: Viewport, drag: ActiveDrag, side: Float, settings: AppSettings, pulse: Float, colors: CanvasColors) {
     val length = (size.minDimension * LOUPE_SHARE).coerceIn(SmallestLoupe.toPx(), LargestLoupe.toPx()) * settings.loupeSize.factor
     val gap = 12.dp.toPx()
-    val left = if (drag.touch.x < size.width / 2) size.width - length - gap else gap
+    val left = gap + (size.width - length - 2 * gap) * side
     val box = Rect(Offset(left, gap), Size(length, length))
     val frame = viewport.toScreen(editor.state.shape)
     val corner = frame.indices.firstOrNull { it in drag.sides && (it + 3) % 4 in drag.sides }

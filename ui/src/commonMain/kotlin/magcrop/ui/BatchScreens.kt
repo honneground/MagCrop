@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
@@ -65,11 +66,9 @@ fun ExportingScreen(progress: Screen.Exporting, onCancel: () -> Unit, modifier: 
                 Text(stringResource(Res.string.progress, progress.done, progress.total), style = MaterialTheme.typography.headlineMediumEmphasized)
             }
             Spacer(Modifier.height(32.dp))
-            Text(
-                stringResource(if (progress.cancelling) Res.string.cancelling else Res.string.exporting),
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Swap(stringResource(if (progress.cancelling) Res.string.cancelling else Res.string.exporting)) {
+                Text(it, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         Box(Modifier.widthIn(max = MaxActionWidth)) {
             SecondaryAction(stringResource(Res.string.cancel), onCancel, enabled = !progress.cancelling)
@@ -77,10 +76,11 @@ fun ExportingScreen(progress: Screen.Exporting, onCancel: () -> Unit, modifier: 
     }
 }
 
-/** Shows the results and what happened to the other images. If this platform [downloads], the results of a batch still have to be fetched with [onDownload]. */
+/** Shows the results, which are in [folder], and what happened to the other images. If this platform [downloads], the results of a batch still have to be fetched with [onDownload]. */
 @Composable
 fun FinishedScreen(
     session: Session,
+    folder: String,
     downloads: Boolean,
     onReview: (BatchItem) -> Unit,
     onContinue: () -> Unit,
@@ -97,10 +97,10 @@ fun FinishedScreen(
     val unprocessed = session.items.filter { it.outcome == null }
     val rest = skipped.size + unprocessed.size
     val place = when {
-        !downloads -> Res.string.result_folder
-        session.isBatch -> Res.string.result_ready
+        !downloads -> stringResource(Res.string.result_folder, folder)
+        session.isBatch -> stringResource(Res.string.result_ready)
         // A single result is downloaded right away.
-        else -> Res.string.downloaded
+        else -> stringResource(Res.string.downloaded)
     }
 
     AdaptiveLayout(modifier.padding(horizontal = 16.dp)) { sideBySide ->
@@ -180,12 +180,12 @@ private fun FinishedActions(
 }
 
 @Composable
-private fun Summary(saved: Int, place: StringResource) {
+private fun Summary(saved: Int, place: String) {
     Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(pluralStringResource(Res.plurals.result_saved, saved, saved), style = MaterialTheme.typography.headlineLargeEmphasized)
         if (saved > 0) {
             Spacer(Modifier.height(4.dp))
-            Text(stringResource(place), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(place, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
 }

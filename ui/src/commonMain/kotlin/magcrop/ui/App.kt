@@ -1,6 +1,13 @@
 package magcrop.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,11 +34,13 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -39,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import kotlinx.coroutines.launch
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -56,15 +66,15 @@ private fun Message(data: SnackbarData) {
 /**
  * The whole app. [onPick] opens the image picker of the platform, [hint] names another way to add images.
  *
- * [updates] is null where the app is always the newest version.
+ * [updates] is null where the app is always the newest version, and [onPickFolder] where results cannot be saved to a folder.
  */
 @Composable
-fun App(model: CropController, onPick: () -> Unit, hint: StringResource, updates: UpdateCheck? = null) {
+fun App(model: CropController, onPick: () -> Unit, hint: StringResource, updates: UpdateCheck? = null, onPickFolder: (() -> Unit)? = null) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(model.notice) {
         val notice = model.notice ?: return@LaunchedEffect
         val action = notice.result?.let { getString(Res.string.delete_result) }
-        val answer = snackbar.showSnackbar(getString(notice.text, notice.count), action, duration = SnackbarDuration.Long)
+        val answer = snackbar.showSnackbar(getString(notice.text, notice.folder ?: notice.count), action, duration = SnackbarDuration.Long)
         model.notice = null
         if (answer == SnackbarResult.ActionPerformed) notice.result?.let(model::deleteResult)
     }
@@ -75,26 +85,41 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource, updates
     val openingImage = stringResource(Res.string.opening_image)
     val openingImages = stringResource(Res.string.opening_images)
     // The settings are lighter blocks on a darker ground.
-    val ground = MaterialTheme.colorScheme.run { if (model.screen == Screen.Settings) surfaceContainer else background }
-    Scaffold(snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = snackbarSpace)) { Message(it) } }, containerColor = ground) { insets ->
+    val lighter by animateFloatAsState(if (model.screen == Screen.Settings) 1f else 0f, MaterialTheme.motionScheme.defaultEffectsSpec())
+    val ground = MaterialTheme.colorScheme.run { lerp(background, surfaceContainer, lighter.coerceIn(0f, 1f)) }
+    Scaffold(snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = snackbarSpace)) { Message(it) } }, containerColor = ground, contentColor = MaterialTheme.colorScheme.onBackground) { insets ->
         val inner = Modifier.padding(insets)
         val screen = model.screen
         val opening = (screen as? Screen.Loading)?.let { if (it.count == 1) openingImage else openingImages }
-        if (screen == Screen.Start || screen is Screen.Loading && screen.fromStart) Entrance(Screen.Start) {
-            StartScreen(onPick, hint, opening, inner)
-            if (opening == null) Box(inner.fillMaxSize().padding(8.dp), Alignment.TopEnd) {
-                IconButton(model::showSettings, IconButtonDefaults.shapes()) { Icon(painterResource(Res.drawable.ic_settings), stringResource(Res.string.settings)) }
+        val motion = MaterialTheme.motionScheme
+        if (screen == Screen.Start || screen == Screen.Settings || screen is Screen.Loading && screen.fromStart) Entrance(Screen.Start) {
+            // There is no image to be released, so both screens can be there for a moment.
+            AnimatedContent(
+                screen == Screen.Settings,
+                transitionSpec = {
+                    fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), 0.94f) togetherWith fadeOut(motion.fastEffectsSpec()) using null
+                },
+            ) { isSettings ->
+                if (isSettings) {
+                    SettingsScreen(model.settings, updates, onPickFolder, model::back, inner)
+                } else {
+                    StartScreen(onPick, hint, opening, inner)
+                    Box(inner.fillMaxSize().padding(8.dp), Alignment.TopEnd) {
+                        AnimatedVisibility(opening == null, enter = fadeIn(motion.defaultEffectsSpec()), exit = fadeOut(motion.fastEffectsSpec())) {
+                            IconButton(model::showSettings, IconButtonDefaults.shapes()) { Icon(painterResource(Res.drawable.ic_settings), stringResource(Res.string.settings)) }
+                        }
+                    }
+                }
             }
         }
         // Shown at once, because there may be no time to draw an entrance before the work starts.
         else if (opening != null) LoadingScreen(opening, inner)
         else Entrance(screen::class) {
             when (screen) {
-                Screen.Start, is Screen.Loading -> Unit
-                Screen.Settings -> SettingsScreen(model.settings, updates, model::back, inner)
+                Screen.Start, Screen.Settings, is Screen.Loading -> Unit
                 is Screen.Editing -> EditorScreen(screen.editor, model.settings, model.saved, model.saving, model::back, model::select, model::export, inner)
                 is Screen.Exporting -> ExportingScreen(screen, model::cancelExport, inner)
-                is Screen.Finished -> FinishedScreen(screen.session, model.downloads, model::review, model::continueRest, model::cropAgain, model::deleteAndRedo, model::leave, model::downloadResults, inner)
+                is Screen.Finished -> FinishedScreen(screen.session, model.settings.folderName, model.downloads, model::review, model::continueRest, model::cropAgain, model::deleteAndRedo, model::leave, model::downloadResults, inner)
             }
         }
     }
@@ -102,19 +127,25 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource, updates
 }
 
 /**
- * Springs a new screen into place. It is visible from the first frame, because the next one can take a while.
+ * Springs a new screen into place and fades it in. It can already be seen in the first frame, because the next one can take a while.
  *
  * The previous screen is not animated out, so its image is released immediately.
  */
 @Composable
 private fun Entrance(target: Any, content: @Composable () -> Unit) = key(target) {
     val progress = remember { Animatable(0f) }
-    val spec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    LaunchedEffect(Unit) { progress.animateTo(1f, spec) }
+    val fade = remember { Animatable(0.3f) }
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    LaunchedEffect(Unit) {
+        launch { fade.animateTo(1f, effects) }
+        progress.animateTo(1f, spatial)
+    }
     Box(
         Modifier.fillMaxSize().graphicsLayer {
             scaleX = 0.94f + 0.06f * progress.value
             scaleY = scaleX
+            alpha = fade.value.coerceIn(0f, 1f)
         },
     ) { content() }
 }

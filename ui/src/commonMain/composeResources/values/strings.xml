@@ -30,6 +30,12 @@
     <string name="lines_most">Less</string>
     <string name="lines_most_hint">Stops only at lines in a photo that are almost as long as the crop</string>
     <string name="drag_corners_hint">Move two edges at once</string>
+    <string name="folder">Save to</string>
+    <string name="folder_default">Default</string>
+    <string name="folder_other">Choose…</string>
+    <string name="choose_folder">Choose a folder for cropped images</string>
+    <string name="folder_pick_failed">Can't show the folder dialog</string>
+    <string name="folder_unavailable">Can't save to the chosen folder. Choose it again in the settings.</string>
     <string name="loupe_view">View</string>
     <string name="view_middle">Middle</string>
     <string name="view_finger">Finger</string>
@@ -77,7 +83,7 @@
     <string name="write_failed">Couldn't save</string>
     <string name="save_failed">Couldn't save. The original is unchanged.</string>
     <string name="busy">Still cropping. Wait for it to finish.</string>
-    <string name="saved">Saved to Pictures/MagCrop</string>
+    <string name="saved">Saved to %1$s</string>
     <string name="downloaded">Downloaded</string>
     <string name="delete_result">Delete</string>
     <string name="deleted">Cropped image deleted</string>
@@ -149,7 +155,7 @@
         <item quantity="one">%1$d image cropped</item>
         <item quantity="other">%1$d images cropped</item>
     </plurals>
-    <string name="result_folder">Saved in Pictures/MagCrop</string>
+    <string name="result_folder">Saved in %1$s</string>
     <string name="result_ready">Ready to download</string>
     <string name="download_all">Download results</string>
     <string name="result_unsure">Needs review · %1$d</string>

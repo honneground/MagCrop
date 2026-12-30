@@ -4,7 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -62,7 +62,7 @@ internal fun colorsOf(accent: Accent, dark: Boolean): ColorScheme {
 /** Material 3 Expressive in the colours the user has chosen. */
 @Composable
 fun MagCropTheme(settings: AppSettings = remember { AppSettings() }, content: @Composable () -> Unit) =
-    MaterialExpressiveTheme(colorsOf(settings.accent, settings.isDark()), MotionScheme.expressive(), content = content)
+    FadingLook(settings.accent to settings.isDark()) { (accent, dark) -> MaterialExpressiveTheme(colorsOf(accent, dark), MotionScheme.expressive(), content = content) }
 
 /** An icon on a Material shape that springs into place when it appears. */
 @Composable
@@ -96,7 +96,7 @@ fun PrimaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true, ic
         Modifier.fillMaxWidth().heightIn(height),
         enabled,
         contentPadding = ButtonDefaults.contentPaddingFor(height),
-    ) { ActionLabel(text, icon, height) }
+    ) { ActionLabel(text, icon, busy = false, height) }
 }
 
 /** While [busy], a moving shape takes the place of the icon, and the button does nothing. */
@@ -109,20 +109,21 @@ fun SecondaryAction(text: String, onClick: () -> Unit, enabled: Boolean = true, 
         Modifier.fillMaxWidth().heightIn(height),
         enabled,
         contentPadding = ButtonDefaults.contentPaddingFor(height),
-    ) {
-        if (busy) {
-            LoadingIndicator(Modifier.size(32.dp), LocalContentColor.current)
-            Spacer(Modifier.size(8.dp))
-        }
-        ActionLabel(text, icon, height)
-    }
+    ) { ActionLabel(text, icon, busy, height) }
 }
 
 @Composable
-private fun RowScope.ActionLabel(text: String, icon: DrawableResource?, height: Dp) {
-    if (icon != null) {
-        Icon(painterResource(icon), null, Modifier.size(ButtonDefaults.iconSizeFor(height)))
-        Spacer(Modifier.size(8.dp))
+private fun ActionLabel(text: String, icon: DrawableResource?, busy: Boolean, height: Dp) =
+    Swap(Triple(text, icon, busy), key = { if (it.first.isEmpty()) "" else it }) { (text, icon, busy) ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (busy) {
+                LoadingIndicator(Modifier.size(32.dp), LocalContentColor.current)
+                Spacer(Modifier.size(8.dp))
+            }
+            if (icon != null) {
+                Icon(painterResource(icon), null, Modifier.size(ButtonDefaults.iconSizeFor(height)))
+                Spacer(Modifier.size(8.dp))
+            }
+            Text(text, style = ButtonDefaults.textStyleFor(height))
+        }
     }
-    Text(text, style = ButtonDefaults.textStyleFor(height))
-}

@@ -1,7 +1,12 @@
 package magcrop.ui
 
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
@@ -32,47 +38,67 @@ import org.jetbrains.compose.resources.stringResource
 /** Tells what is new, and downloads and installs it. */
 @Composable
 fun UpdateDialog(updates: UpdateCheck) {
-    val release = (updates.status as? UpdateStatus.Available)?.release ?: return
-    if (!updates.isShown) return
-    val colors = MaterialTheme.colorScheme
+    val available = (updates.status as? UpdateStatus.Available)?.release
+    // Stays the same while the dialog disappears.
+    val latest = remember { arrayOfNulls<Release>(1) }
+    if (available != null) latest[0] = available
+    val release = latest[0] ?: return
+    val visible = remember { MutableTransitionState(false) }
+    visible.targetState = available != null && updates.isShown
+    if (!visible.currentState && !visible.targetState) return
+    val motion = MaterialTheme.motionScheme
     BasicAlertDialog(updates::dismiss, Modifier.widthIn(max = 440.dp)) {
-        Surface(shape = MaterialTheme.shapes.extraLargeIncreased, color = colors.surfaceContainerHigh) {
-            Column(Modifier.padding(24.dp).animateContentSize(), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    Arrangement.spacedBy(16.dp),
-                    Alignment.CenterHorizontally,
-                ) {
-                    HeroShape(Res.drawable.ic_download, MaterialShapes.Cookie9Sided, 80.dp, colors.primaryContainer, colors.onPrimaryContainer)
+        AnimatedVisibility(
+            visible,
+            enter = scaleIn(motion.defaultSpatialSpec(), 0.9f) + fadeIn(motion.defaultEffectsSpec()),
+            exit = scaleOut(motion.fastEffectsSpec(), 0.9f) + fadeOut(motion.fastEffectsSpec()),
+        ) { News(updates, release) }
+    }
+}
+
+@Composable
+private fun News(updates: UpdateCheck, release: Release) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = MaterialTheme.shapes.extraLargeIncreased, color = colors.surfaceContainerHigh) {
+        Column(Modifier.padding(24.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                Arrangement.spacedBy(16.dp),
+                Alignment.CenterHorizontally,
+            ) {
+                HeroShape(Res.drawable.ic_download, MaterialShapes.Cookie9Sided, 80.dp, colors.primaryContainer, colors.onPrimaryContainer)
+                Text(
+                    stringResource(Res.string.update_available, release.version),
+                    style = MaterialTheme.typography.headlineSmallEmphasized,
+                    textAlign = TextAlign.Center,
+                )
+                Surface(shape = CircleShape, color = colors.secondaryContainer) {
                     Text(
-                        stringResource(Res.string.update_available, release.version),
-                        style = MaterialTheme.typography.headlineSmallEmphasized,
-                        textAlign = TextAlign.Center,
+                        listOf("${updates.version} → ${release.version}", release.date).filter { it.isNotEmpty() }.joinToString(" · "),
+                        Modifier.padding(16.dp, 6.dp),
+                        style = MaterialTheme.typography.labelLarge,
                     )
-                    Surface(shape = CircleShape, color = colors.secondaryContainer) {
-                        Text(
-                            listOf("${updates.version} → ${release.version}", release.date).filter { it.isNotEmpty() }.joinToString(" · "),
-                            Modifier.padding(16.dp, 6.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                    if (release.notes.isNotEmpty()) {
-                        Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.largeIncreased, colors.surfaceBright) {
-                            Text(release.notes, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-                        }
+                }
+                if (release.notes.isNotEmpty()) {
+                    Surface(Modifier.fillMaxWidth(), MaterialTheme.shapes.largeIncreased, colors.surfaceBright) {
+                        Text(release.notes, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                InstallProgress(updates.step, updates.canInstall)
-                Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Actions(updates, release) }
+            }
+            // The progress of a download changes without a fade.
+            Swap(updates.step, key = { it::class }) { step ->
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    InstallProgress(step, updates.canInstall)
+                    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Actions(updates, release, step) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun Actions(updates: UpdateCheck, release: Release) {
+private fun Actions(updates: UpdateCheck, release: Release, step: InstallStep) {
     val browser = LocalUriHandler.current
-    val step = updates.step
     when {
         // The way that always works.
         !updates.canInstall -> PrimaryAction(stringResource(Res.string.open_release), { browser.openUri(release.page) }, icon = Res.drawable.ic_open)
@@ -111,7 +137,7 @@ private fun InstallProgress(step: InstallStep, canInstall: Boolean) {
             },
         )
     }
-    Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
         val color = if (step is InstallStep.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
         Text(text, color = color, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
         if (step is InstallStep.Downloading && step.total > 0) {

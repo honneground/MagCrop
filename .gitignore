@@ -84,8 +84,6 @@ Thumbs.db
 *.BMP
 *.TIF
 *.AVIF
-!/docs/edge-detection.md
-!/docs/requirements.md
 !/desktop/icons/icon.png
 !/web/src/wasmJsMain/resources/icons/*.png
 *.sig

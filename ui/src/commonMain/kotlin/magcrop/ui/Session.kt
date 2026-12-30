@@ -56,6 +56,10 @@ class CropState(private val size: ImageSize, initial: CropShape? = null) {
     /** The crop with free corners, or null if it is upright. */
     val quad get() = shape as? CropQuad
 
+    /** Whether the crop is being turned with the slider right now. */
+    var isTilting by mutableStateOf(false)
+        private set
+
     var selected by mutableStateOf<CropEdge?>(null)
     private val history = mutableStateListOf<CropShape>()
     val canUndo get() = history.isNotEmpty()
@@ -98,6 +102,7 @@ class CropState(private val size: ImageSize, initial: CropShape? = null) {
 
     /** Turns [from] so that it leans by [tilt] degrees. */
     fun tilt(from: CropQuad, tilt: Float) {
+        isTilting = true
         shape = from.rotated(tilt - from.tilt, size)
     }
 
@@ -108,6 +113,7 @@ class CropState(private val size: ImageSize, initial: CropShape? = null) {
 
     /** Call when a drag ends. [before] is the crop from before the drag. */
     fun commit(before: CropShape) {
+        isTilting = false
         if (before != shape) history += before
     }
 

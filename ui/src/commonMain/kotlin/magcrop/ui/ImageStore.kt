@@ -21,6 +21,9 @@ class UnreadableImageException(image: String, cause: Throwable? = null) : Except
 /** There is not enough memory for the image. */
 class ImageTooLargeException(cause: Throwable) : Exception("Image too large", cause)
 
+/** The folder that the user has chosen for the results is gone, or the app may no longer write to it. */
+class FolderUnavailableException(folder: String, cause: Throwable? = null) : Exception("Cannot save to $folder", cause)
+
 /**
  * Reads and writes images on one platform. An image is addressed by a content URI on Android, a file path on desktop and a made-up name on the web.
  *
@@ -36,8 +39,10 @@ interface ImageStore {
      * Crops the original into a new file. Leaves nothing behind on failure.
      *
      * With a [memory], the edges are first looked up again in this image. Free corners are straightened into a rectangle.
+     *
+     * [folder] is the address of a [Folder], or null for the default one. It is never replaced by another one if it cannot be used.
      */
-    fun export(image: String, crop: CropShape, memory: EdgeMemory? = null): Exported
+    fun export(image: String, crop: CropShape, memory: EdgeMemory? = null, folder: String? = null): Exported
 
     /** Returns false if the image still exists afterwards. */
     fun delete(image: String): Boolean

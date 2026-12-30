@@ -16,8 +16,8 @@ import magcrop.core.EdgeMemory
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.StringResource
 
-/** Something to tell the user. [result] is a file that was just exported and can be deleted again. */
-class Notice(val text: StringResource, val result: String? = null, val count: Int = 0)
+/** Something to tell the user, with a [count] or the name of a [folder] in it. [result] is a file that was just exported and can be deleted again. */
+class Notice(val text: StringResource, val result: String? = null, val count: Int = 0, val folder: String? = null)
 
 sealed interface Screen {
     data object Start : Screen
@@ -164,7 +164,7 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
                         screen = Screen.Finished(editor.session)
                     } else {
                         // The user has left the editor in the meantime.
-                        notice = if (store.downloads) Notice(Res.string.downloaded) else Notice(Res.string.saved, outcome.result)
+                        notice = if (store.downloads) Notice(Res.string.downloaded) else Notice(Res.string.saved, outcome.result, folder = settings.folderName)
                     }
                 }
                 is Outcome.Failed -> notice = Notice(if (outcome.reason == Res.string.write_failed) Res.string.save_failed else outcome.reason)
@@ -217,15 +217,20 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
         screen = progress.copy(cancelling = true)
     }
 
-    private suspend fun exportOne(item: BatchItem, crop: CropShape, memory: EdgeMemory? = null): Outcome = inBackground {
-        try {
-            store.export(item.source, crop, memory).let { Outcome.Saved(it.result, it.crop, it.unsure.isNotEmpty()) }
-        } catch (e: UnreadableImageException) {
-            failed(e, Res.string.open_failed)
-        } catch (e: ImageTooLargeException) {
-            failed(e, Res.string.too_large)
-        } catch (e: Exception) {
-            failed(e, Res.string.write_failed)
+    private suspend fun exportOne(item: BatchItem, crop: CropShape, memory: EdgeMemory? = null): Outcome {
+        val folder = settings.folder?.address
+        return inBackground {
+            try {
+                store.export(item.source, crop, memory, folder).let { Outcome.Saved(it.result, it.crop, it.unsure.isNotEmpty()) }
+            } catch (e: UnreadableImageException) {
+                failed(e, Res.string.open_failed)
+            } catch (e: ImageTooLargeException) {
+                failed(e, Res.string.too_large)
+            } catch (e: FolderUnavailableException) {
+                failed(e, Res.string.folder_unavailable)
+            } catch (e: Exception) {
+                failed(e, Res.string.write_failed)
+            }
         }
     }
 

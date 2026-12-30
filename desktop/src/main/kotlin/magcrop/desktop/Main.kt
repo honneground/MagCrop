@@ -20,10 +20,12 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import io.github.vinceglb.filekit.FileKit
+import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitDialogParent
 import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
 import io.github.vinceglb.filekit.dialogs.FileKitMode
 import io.github.vinceglb.filekit.dialogs.FileKitType
+import io.github.vinceglb.filekit.dialogs.openDirectoryPicker
 import io.github.vinceglb.filekit.dialogs.openFilePicker
 import io.github.vinceglb.filekit.dialogs.FileKitPickerException
 import java.awt.Dimension
@@ -34,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import magcrop.ui.App
 import magcrop.ui.CropController
+import magcrop.ui.Folder
 import magcrop.ui.InstallStep
 import magcrop.ui.LocalImageStore
 import magcrop.ui.MagCropTheme
@@ -43,10 +46,13 @@ import magcrop.ui.UpdateSource
 import magcrop.ui.onKey
 import magcrop.ui.resources.Res
 import magcrop.ui.resources.app_name
+import magcrop.ui.resources.choose_folder
 import magcrop.ui.resources.drop_hint
+import magcrop.ui.resources.folder_pick_failed
 import magcrop.ui.resources.ic_app
 import magcrop.ui.resources.pick
 import magcrop.ui.resources.pick_failed
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -82,13 +88,13 @@ fun main(args: Array<String>) = application {
             window.minimumSize = Dimension(420, 560)
             picker.parent = window
         }
-        MagCrop(controller, store, updates, picker::open)
+        MagCrop(controller, store, updates, picker::openFolder, picker::open)
     }
 }
 
 /** The app with support for dropping files anywhere on it. */
 @Composable
-fun MagCrop(controller: CropController, store: FileStore, updates: UpdateCheck?, onPick: () -> Unit) {
+fun MagCrop(controller: CropController, store: FileStore, updates: UpdateCheck?, onPickFolder: () -> Unit = {}, onPick: () -> Unit) {
     val target = remember {
         object : DragAndDropTarget {
             override fun onDrop(event: DragAndDropEvent): Boolean {
@@ -101,7 +107,7 @@ fun MagCrop(controller: CropController, store: FileStore, updates: UpdateCheck?,
     CompositionLocalProvider(LocalImageStore provides store) {
         MagCropTheme(controller.settings) {
             Box(Modifier.fillMaxSize().dragAndDropTarget({ it.dragData() is DragData.FilesList }, target)) {
-                App(controller, onPick, Res.string.drop_hint, updates)
+                App(controller, onPick, Res.string.drop_hint, updates, onPickFolder)
             }
         }
     }
@@ -114,25 +120,32 @@ private fun CropController.open(files: List<File>) = open(
 
 private val File.isImage get() = isFile && extension.lowercase() in extensions
 
-/** Shows the file dialog of the system. */
+/** Shows the file dialogs of the system. */
 private class FilePicker(private val controller: CropController, private val store: FileStore, private val scope: CoroutineScope) {
     var parent: Window? = null
     private var isOpen = false
 
-    fun open() {
+    fun open() = show(Res.string.pick, Res.string.pick_failed) {
+        val files = FileKit.openFilePicker(FileKitType.File(extensions), FileKitMode.Multiple(), dialogSettings = it)
+        controller.open(files.orEmpty().map { it.file })
+    }
+
+    /** Asks for the folder where results are saved. */
+    fun openFolder() = show(Res.string.choose_folder, Res.string.folder_pick_failed) {
+        val current = controller.settings.folder?.let { File(it.address) }?.takeIf { it.isDirectory }
+        val folder = FileKit.openDirectoryPicker(current?.let(::PlatformFile), it)?.file?.absolutePath ?: return@show
+        controller.settings.folder = Folder(folder, folder)
+    }
+
+    private fun show(title: StringResource, failure: StringResource, dialog: suspend (FileKitDialogSettings) -> Unit) {
         if (isOpen) return
         isOpen = true
         scope.launch {
             try {
-                val files = FileKit.openFilePicker(
-                    FileKitType.File(extensions),
-                    FileKitMode.Multiple(),
-                    dialogSettings = FileKitDialogSettings(getString(Res.string.pick), parent?.let { FileKitDialogParent.awt(it) }),
-                )
-                controller.open(files.orEmpty().map { it.file })
+                dialog(FileKitDialogSettings(getString(title), parent?.let { FileKitDialogParent.awt(it) }))
             } catch (e: FileKitPickerException) {
                 store.warn("Could not show the file dialog", e)
-                controller.notice = Notice(Res.string.pick_failed)
+                controller.notice = Notice(failure)
             } finally {
                 isOpen = false
             }

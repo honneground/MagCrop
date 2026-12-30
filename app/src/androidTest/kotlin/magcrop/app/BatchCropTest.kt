@@ -10,6 +10,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.net.Uri
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
@@ -22,6 +23,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -34,6 +36,8 @@ import magcrop.core.ImageSize
 import magcrop.core.Point
 import magcrop.ui.CropController
 import magcrop.ui.Editor
+import magcrop.ui.Folder
+import magcrop.ui.FolderUnavailableException
 import magcrop.ui.Outcome
 import magcrop.ui.SavedCrop
 import magcrop.ui.Screen
@@ -290,6 +294,61 @@ class BatchCropTest {
         assertEquals(listOf("image_crop.png") + (1..44).map { "image_crop ($it).png" }, names)
     }
 
+    /** Chooses the folder "Pictures" in the dialog of the system, as a user would. */
+    @Test
+    fun resultsGoToTheChosenFolder() {
+        val context = instrumentation.targetContext
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        for (label in listOf("Settings", "Choose…")) tap(label)
+        // The dialog may still be in the folder from the last time. The top folder itself cannot be used.
+        tap("Pictures") { it.find("Use this folder")?.isEnabled == true }
+        for (label in listOf("Use this folder", "Allow")) tap(label)
+        await("access to the folder") { resolver.persistedUriPermissions.isNotEmpty() }
+        val folder = resolver.persistedUriPermissions.single().uri
+        assertEquals("Pictures", resolver.folderName(folder))
+        await("the settings", onMainThread = false) { instrumentation.uiAutomation.rootInActiveWindow?.find("Pictures") != null }
+
+        val store = GalleryStore(resolver)
+        onMain { model.settings.folder = Folder(folder.toString(), "Pictures") }
+        val start = System.currentTimeMillis()
+        open(List(35) { image(100, 200, seed = it, folder = "same$it") })
+        crop(0, 50, 100, 150)
+        val results = export().savedResults
+        onMain { model.leave() }
+        try {
+            assertEquals(35, results.size)
+            assertEquals("primary:Pictures/image_crop (34).png", DocumentsContract.getDocumentId(results.last().toUri()))
+            assertEquals(100 to 100, decode(results.first().toUri()).let { it.width to it.height })
+            val exif = resolver.openInputStream(results.first().toUri())!!.use { ExifInterface(it) }
+            assertTrue(SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)!!)!!.time >= start - 1000)
+            assertNotNull(store.preview(results.first()))
+            assertNotNull(store.thumbnail(results.first()))
+        } finally {
+            for (result in results) assertTrue(store.delete(result))
+        }
+        assertFalse(resolver.exists(results.first().toUri()))
+        assertTrue(store.delete(results.first()), "It is already gone")
+
+        resolver.releasePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val source = image(100, 200).toString()
+        assertFailsWith<FolderUnavailableException> { store.export(source, CropRect(0, 0, 50, 50), folder = "content://com.android.externalstorage.documents/tree/primary%3AMusic") }
+    }
+
+    /** The built-in search by text does not support Compose, so this looks itself. Taps what has this [label], and scrolls down until it is there, but does nothing if the screen [isDone]. */
+    private fun tap(label: String, isDone: (AccessibilityNodeInfo) -> Boolean = { false }) = await("\"$label\" to appear", onMainThread = false) {
+        val window = instrumentation.uiAutomation.rootInActiveWindow
+        if (window != null && isDone(window)) return@await true
+        val found = generateSequence(window?.find(label)) { it.parent }.firstOrNull { it.isClickable && it.isEnabled }
+        if (found == null) window?.first { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        SystemClock.sleep(300)
+        found?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+    }
+
+    private fun AccessibilityNodeInfo.find(label: String) = first { it.text?.toString().equals(label, true) || it.contentDescription?.toString().equals(label, true) }
+
+    private fun AccessibilityNodeInfo.first(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        if (matches(this)) this else (0 until childCount).firstNotNullOfOrNull { getChild(it)?.first(matches) }
+
     @Test
     fun hundredScreenshotsDoNotCrash() {
         open(List(100) { image(1080, 2400, seed = it) })
@@ -313,13 +372,9 @@ class BatchCropTest {
         )
         val button = "Crop all 3 images"
         await("\"$button\" to appear", onMainThread = false) {
-            instrumentation.uiAutomation.rootInActiveWindow?.shows(button) == true
+            instrumentation.uiAutomation.rootInActiveWindow?.find(button) != null
         }
     }
-
-    /** The built-in search by text does not support Compose. */
-    private fun AccessibilityNodeInfo.shows(label: String): Boolean =
-        text?.toString() == label || (0 until childCount).any { getChild(it)?.shows(label) == true }
 
     private val Session.results get() = savedResults.map(String::toUri)
 

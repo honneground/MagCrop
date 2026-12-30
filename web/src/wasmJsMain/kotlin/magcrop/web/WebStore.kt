@@ -35,7 +35,7 @@ class WebStore : ImageStore {
 
     override fun load(image: String): LoadedImage = read(image, SkiaImages::load)
 
-    override fun export(image: String, crop: CropShape, memory: EdgeMemory?): Exported {
+    override fun export(image: String, crop: CropShape, memory: EdgeMemory?, folder: String?): Exported {
         val result = read(image) { SkiaImages.export(it, crop, memory) }
         val base = image.substringAfter('/').substringBeforeLast('.') + "_crop"
         val name = generateSequence(0) { it + 1 }

@@ -50,6 +50,7 @@ import magcrop.core.SnapLevel
 import magcrop.ui.Accent
 import magcrop.ui.CropController
 import magcrop.ui.Editor
+import magcrop.ui.Folder
 import magcrop.ui.LineShare
 import magcrop.ui.LoupeMode
 import magcrop.ui.LoupeSize
@@ -454,6 +455,50 @@ class DesktopAppTest {
     }
 
     @Test
+    fun `nothing changes abruptly`() = test(440, 1200) { controller ->
+        /** Does something and looks at the first moments afterwards. */
+        fun moves(name: String, action: () -> Unit) {
+            waitForIdle()
+            mainClock.autoAdvance = false
+            action()
+            val frames = List(5) {
+                mainClock.advanceTimeBy(32)
+                captureToImage().toAwtImage()
+            }
+            mainClock.autoAdvance = true
+            waitForIdle()
+            val last = captureToImage().toAwtImage()
+            System.getProperty("magcrop.pictures")?.let { target ->
+                (frames + last).forEachIndexed { i, frame -> ImageIO.write(frame, "png", File(target, "moves-$name-$i.png")) }
+            }
+            val looks = (frames + last).map { it.getRGB(0, 0, it.width, it.height, null, 0, it.width).contentHashCode() }
+            assertTrue(looks.distinct().size > 2, "No animation: $name")
+        }
+        moves("settings") { controller.showSettings() }
+        moves("dark") { controller.settings.theme = ThemeMode.DARK }
+        moves("hint") { controller.settings.snap = SnapLevel.OFF }
+        moves("folder") { controller.settings.folder = Folder("a", "A folder") }
+        moves("start") { controller.back() }
+        controller.settings.folder = null
+        controller.settings.snap = SnapLevel.SOFT
+        val editor = edit(controller, page("a.png"), page("b.png"))
+        moves("tap") { tap(editor, Offset(300f, 500f)) }
+        assertEquals(CropRect(0, 120, 600, 910), editor.state.crop)
+        moves("undo") { editor.state.undo() }
+        moves("corners") { controller.settings.corners = true }
+        moves("perspective") { editor.state.setFree(true) }
+        moves("upright") { editor.state.setFree(false) }
+        moves("loupe") {
+            canvas().performMouseInput {
+                moveTo(editor.viewport.toScreen(Point(300f, 0f)))
+                press()
+                repeat(8) { moveBy(Offset(0f, 8f)) }
+            }
+        }
+        moves("release") { canvas().performMouseInput { release() } }
+    }
+
+    @Test
     fun `the mouse wheel zooms for finer dragging`() = test { controller ->
         val editor = edit(controller, page("a.png"))
         runOnUiThread { controller.settings.snap = SnapLevel.OFF }
@@ -568,6 +613,43 @@ class DesktopAppTest {
             assertEquals(ThemeMode.DARK, controller.settings.theme)
             assertEquals(Accent.GREEN, controller.settings.accent)
             assertEquals(LoupeSize.LARGE, controller.settings.loupeSize)
+        }
+    }
+
+    @Test
+    fun `the folder for results can be changed`() {
+        val chosen = File(folder, "100% my crops").apply { mkdir() }
+        test { controller ->
+            runOnUiThread {
+                controller.showSettings()
+                controller.settings.folder = Folder(chosen.path, chosen.path)
+            }
+            onNodeWithText(chosen.path).performScrollTo().assertIsDisplayed()
+            picture("folder")
+            waitUntil(timeoutMillis = 10_000) { try { preferences.read().orEmpty().split(' ').size == 9 } catch (_: IOException) { false } }
+        }
+        test { controller ->
+            assertEquals(Folder(chosen.path, chosen.path), controller.settings.folder)
+            edit(controller, page("a.png"))
+            runOnUiThread { controller.export() }
+            waitUntil(timeoutMillis = 20_000) { controller.screen is Screen.Finished }
+            onNodeWithText("Saved in ${chosen.path}").assertIsDisplayed()
+            assertEquals(listOf("a_crop.png"), chosen.list()?.toList())
+
+            runOnUiThread { controller.cropAgain() }
+            waitUntil(timeoutMillis = 20_000) { controller.screen is Screen.Editing }
+            chosen.deleteRecursively()
+            runOnUiThread { controller.export() }
+            waitUntil(timeoutMillis = 20_000) { controller.notice != null }
+            onNodeWithText("Can't save to the chosen folder. Choose it again in the settings.").assertIsDisplayed()
+
+            runOnUiThread {
+                controller.leave()
+                controller.showSettings()
+            }
+            onNodeWithText("Default").performScrollTo().performClick()
+            onNodeWithText("Pictures/MagCrop").assertIsDisplayed()
+            assertNull(controller.settings.folder)
         }
     }
 

@@ -1,6 +1,11 @@
 package magcrop.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +33,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedListItem
@@ -41,14 +47,17 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
@@ -70,9 +79,13 @@ import org.jetbrains.compose.resources.stringResource
 /** One block of a section. Its shape depends on its place among the others. */
 private typealias Item = @Composable (ListItemShapes) -> Unit
 
-/** Everything that can be adjusted, and the version. [updates] is null where the app is always the newest version. */
+/**
+ * Everything that can be adjusted, and the version.
+ *
+ * [updates] is null where the app is always the newest version, and [onPickFolder] where results cannot be saved to a folder.
+ */
 @Composable
-fun SettingsScreen(settings: AppSettings, updates: UpdateCheck?, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun SettingsScreen(settings: AppSettings, updates: UpdateCheck?, onPickFolder: (() -> Unit)?, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val ground = MaterialTheme.colorScheme.surfaceContainer
     Column(modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
@@ -95,14 +108,14 @@ fun SettingsScreen(settings: AppSettings, updates: UpdateCheck?, onClose: () -> 
                             About(updates)
                         }
                         Column(Modifier.weight(1f), gap) {
-                            Cropping(settings)
+                            Cropping(settings, onPickFolder)
                             Loupe(settings)
                         }
                     }
                 } else {
                     Column(Modifier.widthIn(max = MaxListWidth).padding(16.dp, 8.dp, 16.dp, 24.dp), gap) {
                         Appearance(settings)
-                        Cropping(settings)
+                        Cropping(settings, onPickFolder)
                         Loupe(settings)
                         About(updates)
                     }
@@ -134,18 +147,20 @@ private fun Appearance(settings: AppSettings) = Section(
 )
 
 @Composable
-private fun Cropping(settings: AppSettings) = Section(
+private fun Cropping(settings: AppSettings, onPickFolder: (() -> Unit)?) = Section(
     Res.string.cropping,
     { shapes ->
         ChoiceItem(
             shapes,
             if (settings.snap == SnapLevel.STRONG) Res.drawable.ic_magnet_strong else Res.drawable.ic_magnet,
             Res.string.snap,
-            when (settings.snap) {
-                SnapLevel.STRONG -> Res.string.snap_strong_hint
-                SnapLevel.SOFT -> Res.string.snap_soft_hint
-                SnapLevel.OFF -> Res.string.snap_off_hint
-            },
+            stringResource(
+                when (settings.snap) {
+                    SnapLevel.STRONG -> Res.string.snap_strong_hint
+                    SnapLevel.SOFT -> Res.string.snap_soft_hint
+                    SnapLevel.OFF -> Res.string.snap_off_hint
+                },
+            ),
             listOf(SnapLevel.STRONG to Res.string.snap_strong, SnapLevel.SOFT to Res.string.snap_soft, SnapLevel.OFF to Res.string.snap_off),
             settings.snap,
         ) { settings.snap = it }
@@ -153,30 +168,38 @@ private fun Cropping(settings: AppSettings) = Section(
     { shapes ->
         ChoiceItem(
             shapes, Res.drawable.ic_lines, Res.string.lines,
-            when (settings.lineShare) {
-                LineShare.QUARTER -> Res.string.lines_quarter_hint
-                LineShare.HALF -> Res.string.lines_half_hint
-                LineShare.MOST -> Res.string.lines_most_hint
-            },
+            stringResource(
+                when (settings.lineShare) {
+                    LineShare.QUARTER -> Res.string.lines_quarter_hint
+                    LineShare.HALF -> Res.string.lines_half_hint
+                    LineShare.MOST -> Res.string.lines_most_hint
+                },
+            ),
             listOf(LineShare.QUARTER to Res.string.lines_quarter, LineShare.HALF to Res.string.lines_half, LineShare.MOST to Res.string.lines_most),
             settings.lineShare,
         ) { settings.lineShare = it }
     },
     { shapes ->
-        val colors = itemColors()
-        SegmentedListItem(
-            checked = settings.corners,
-            onCheckedChange = { settings.corners = it },
-            shapes = shapes,
-            leadingContent = { ItemIcon(Res.drawable.ic_corners) },
-            trailingContent = {
-                Switch(settings.corners, null, thumbContent = {
-                    if (settings.corners) Icon(painterResource(Res.drawable.ic_check), null, Modifier.size(SwitchDefaults.IconSize))
-                })
-            },
-            supportingContent = { Text(stringResource(Res.string.drag_corners_hint)) },
-            colors = colors,
-        ) { ItemTitle(stringResource(Res.string.drag_corners)) }
+        InNewColors {
+            SegmentedListItem(
+                checked = settings.corners,
+                onCheckedChange = { settings.corners = it },
+                shapes = shapes,
+                leadingContent = { ItemIcon(Res.drawable.ic_corners) },
+                trailingContent = {
+                    Switch(settings.corners, null, thumbContent = { Check(settings.corners, Modifier.size(SwitchDefaults.IconSize)) })
+                },
+                supportingContent = { Text(stringResource(Res.string.drag_corners_hint)) },
+                colors = itemColors(),
+            ) { ItemTitle(stringResource(Res.string.drag_corners)) }
+        }
+    },
+    if (onPickFolder == null) null else { shapes ->
+        ChoiceItem(
+            shapes, Res.drawable.ic_folder, Res.string.folder, settings.folderName,
+            listOf(false to Res.string.folder_default, true to Res.string.folder_other),
+            settings.folder != null,
+        ) { other -> if (other) onPickFolder() else settings.folder = null }
     },
 )
 
@@ -186,11 +209,13 @@ private fun Loupe(settings: AppSettings) = Section(
     { shapes ->
         ChoiceItem(
             shapes, Res.drawable.ic_loupe, Res.string.loupe_view,
-            when (settings.loupe) {
-                LoupeMode.MIDDLE -> Res.string.loupe_middle_hint
-                LoupeMode.FINGER -> Res.string.loupe_finger_hint
-                LoupeMode.BOUNDARY -> Res.string.loupe_boundary_hint
-            },
+            stringResource(
+                when (settings.loupe) {
+                    LoupeMode.MIDDLE -> Res.string.loupe_middle_hint
+                    LoupeMode.FINGER -> Res.string.loupe_finger_hint
+                    LoupeMode.BOUNDARY -> Res.string.loupe_boundary_hint
+                },
+            ),
             listOf(LoupeMode.MIDDLE to Res.string.view_middle, LoupeMode.FINGER to Res.string.view_finger, LoupeMode.BOUNDARY to Res.string.view_boundary),
             settings.loupe,
         ) { settings.loupe = it }
@@ -208,25 +233,43 @@ private fun Loupe(settings: AppSettings) = Section(
 private fun About(updates: UpdateCheck?) {
     val browser = LocalUriHandler.current
     val status = updates?.status
-    val items = buildList<Item> {
-        add { shapes -> VersionItem(shapes, updates) }
-        if (status == UpdateStatus.Failed) add { shapes ->
-            LinkItem(shapes, Res.drawable.ic_alert, stringResource(Res.string.update_check_failed), stringResource(Res.string.update_check_failed_hint)) {
-                browser.openUri("$PROJECT_PAGE/releases")
-            }
-        }
-        if (updates != null && updates.isDownloaded && status is UpdateStatus.Available) add { shapes ->
-            BlockItem(shapes) {
-                ItemRow(Res.drawable.ic_download, stringResource(Res.string.update_downloaded, status.release.version), stringResource(Res.string.update_downloaded_hint)) {
-                    TextButton(updates::discard, ButtonDefaults.shapes()) { Text(stringResource(Res.string.discard)) }
+    // Stays the same while the item disappears.
+    val downloaded = remember { arrayOf("") }
+    if (status is UpdateStatus.Available) downloaded[0] = status.release.version
+    Section(
+        Res.string.about,
+        { shapes -> VersionItem(shapes, updates) },
+        { shapes ->
+            Unfold(status == UpdateStatus.Failed) {
+                LinkItem(shapes, Res.drawable.ic_alert, stringResource(Res.string.update_check_failed), stringResource(Res.string.update_check_failed_hint)) {
+                    browser.openUri("$PROJECT_PAGE/releases")
                 }
             }
-        }
-        add { shapes ->
+        },
+        { shapes ->
+            Unfold(updates != null && updates.isDownloaded && status is UpdateStatus.Available) {
+                BlockItem(shapes) {
+                    ItemRow(Res.drawable.ic_download, stringResource(Res.string.update_downloaded, downloaded[0]), stringResource(Res.string.update_downloaded_hint)) {
+                        TextButton({ updates?.discard() }, ButtonDefaults.shapes()) { Text(stringResource(Res.string.discard)) }
+                    }
+                }
+            }
+        },
+        { shapes ->
             LinkItem(shapes, Res.drawable.ic_code, stringResource(Res.string.github), PROJECT_PAGE.removePrefix("https://github.com/")) { browser.openUri(PROJECT_PAGE) }
-        }
-    }
-    Section(Res.string.about, *items.toTypedArray())
+        },
+    )
+}
+
+/** A check mark that grows when it appears. */
+@Composable
+private fun Check(shown: Boolean, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        shown,
+        enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+        exit = scaleOut(motion.fastEffectsSpec()) + fadeOut(motion.fastEffectsSpec()),
+    ) { Icon(painterResource(Res.drawable.ic_check), null, modifier, tint) }
 }
 
 /** The version that runs now, and the next step towards a newer one. */
@@ -243,19 +286,23 @@ private fun VersionItem(shapes: ListItemShapes, updates: UpdateCheck?) = BlockIt
             )
         }
     }
-    when (val status = updates?.status) {
-        null -> Unit
-        UpdateStatus.NotChecked -> SecondaryAction(stringResource(Res.string.check_updates), updates::check, icon = Res.drawable.ic_refresh)
-        UpdateStatus.Checking -> SecondaryAction(stringResource(Res.string.checking_updates), {}, busy = true)
-        UpdateStatus.UpToDate -> SecondaryAction(stringResource(Res.string.up_to_date), updates::check, icon = Res.drawable.ic_check)
-        UpdateStatus.Failed -> SecondaryAction(stringResource(Res.string.try_again), updates::check, icon = Res.drawable.ic_refresh)
-        is UpdateStatus.Available -> PrimaryAction(stringResource(Res.string.update_to, status.release.version), updates::show, icon = Res.drawable.ic_download)
+    if (updates != null) Swap(updates.status, key = { it is UpdateStatus.Available }) { status ->
+        // All but the last share one button, which only changes its label.
+        val (label, icon) = when (status) {
+            UpdateStatus.NotChecked -> Res.string.check_updates to Res.drawable.ic_refresh
+            UpdateStatus.Checking -> Res.string.checking_updates to null
+            UpdateStatus.UpToDate -> Res.string.up_to_date to Res.drawable.ic_check
+            UpdateStatus.Failed -> Res.string.try_again to Res.drawable.ic_refresh
+            is UpdateStatus.Available -> Res.string.update_to to Res.drawable.ic_download
+        }
+        if (status is UpdateStatus.Available) PrimaryAction(stringResource(label, status.release.version), updates::show, icon = icon)
+        else SecondaryAction(stringResource(label), updates::check, icon = icon, busy = status == UpdateStatus.Checking)
     }
 }
 
-/** Blocks that belong together, with a small gap between them and round corners around them. */
+/** Blocks that belong together, with a small gap between them and round corners around them. Those that are null are left out. */
 @Composable
-private fun Section(title: StringResource, vararg items: Item) = Column {
+private fun Section(title: StringResource, vararg items: Item?) = Column {
     Text(
         stringResource(title),
         Modifier.padding(start = 16.dp, bottom = 12.dp),
@@ -263,7 +310,8 @@ private fun Section(title: StringResource, vararg items: Item) = Column {
         style = MaterialTheme.typography.titleMediumEmphasized,
     )
     Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-        items.forEachIndexed { index, item -> item(ListItemDefaults.segmentedShapes(index, items.size)) }
+        val present = items.filterNotNull()
+        present.forEachIndexed { index, item -> item(ListItemDefaults.segmentedShapes(index, present.size)) }
     }
 }
 
@@ -277,6 +325,10 @@ private fun itemColors() = MaterialTheme.colorScheme.run {
     )
 }
 
+/** Starts [content] anew when the theme changes. List items would fade to the new colours by themselves, later than everything else. */
+@Composable
+private fun InNewColors(content: @Composable () -> Unit) = key(MaterialTheme.colorScheme.surfaceBright) { content() }
+
 @Composable
 private fun BlockItem(shapes: ListItemShapes, content: @Composable () -> Unit) =
     Surface(Modifier.fillMaxWidth(), shapes.shape, MaterialTheme.colorScheme.surfaceBright) {
@@ -284,14 +336,16 @@ private fun BlockItem(shapes: ListItemShapes, content: @Composable () -> Unit) =
     }
 
 @Composable
-private fun LinkItem(shapes: ListItemShapes, icon: DrawableResource, title: String, hint: String, onClick: () -> Unit) = SegmentedListItem(
-    onClick = onClick,
-    shapes = shapes,
-    leadingContent = { ItemIcon(icon) },
-    trailingContent = { Icon(painterResource(Res.drawable.ic_open), null) },
-    supportingContent = { Text(hint) },
-    colors = itemColors(),
-) { ItemTitle(title) }
+private fun LinkItem(shapes: ListItemShapes, icon: DrawableResource, title: String, hint: String, onClick: () -> Unit) = InNewColors {
+    SegmentedListItem(
+        onClick = onClick,
+        shapes = shapes,
+        leadingContent = { ItemIcon(icon) },
+        trailingContent = { Icon(painterResource(Res.drawable.ic_open), null) },
+        supportingContent = { Text(hint) },
+        colors = itemColors(),
+    ) { ItemTitle(title) }
+}
 
 @Composable
 private fun ItemRow(icon: DrawableResource, title: String, hint: String?, action: @Composable () -> Unit = {}) =
@@ -299,7 +353,7 @@ private fun ItemRow(icon: DrawableResource, title: String, hint: String?, action
         ItemIcon(icon)
         Column(Modifier.weight(1f)) {
             ItemTitle(title)
-            if (hint != null) Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            if (hint != null) Swap(hint, alignment = Alignment.TopStart) { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
         }
         action()
     }
@@ -318,12 +372,12 @@ private fun <T> ChoiceItem(
     shapes: ListItemShapes,
     icon: DrawableResource,
     title: StringResource,
-    hint: StringResource?,
+    hint: String?,
     choices: List<Pair<T, StringResource>>,
     current: T,
     onChoose: (T) -> Unit,
 ) = BlockItem(shapes) {
-    ItemRow(icon, stringResource(title), hint?.let { stringResource(it) })
+    ItemRow(icon, stringResource(title), hint)
     Row(Modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         choices.forEachIndexed { index, (value, name) ->
             ToggleButton(
@@ -343,7 +397,8 @@ private fun <T> ChoiceItem(
 
 @Composable
 private fun ColorItem(shapes: ListItemShapes, settings: AppSettings) = BlockItem(shapes) {
-    val dark = settings.isDark()
+    // As shown at the moment, which can be a little behind the setting.
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val hasSystem = systemColorScheme(dark) != null
     val current = if (settings.accent == Accent.SYSTEM && !hasSystem) Accent.VIOLET else settings.accent
     ItemRow(Res.drawable.ic_color, stringResource(Res.string.color), stringResource(current.title))
@@ -381,7 +436,7 @@ private fun Swatch(accent: Accent, dark: Boolean, chosen: Boolean, onChoose: () 
             .selectable(chosen, role = Role.RadioButton, onClick = onChoose)
             .semantics { contentDescription = name },
         Alignment.Center,
-    ) { if (chosen) Icon(painterResource(Res.drawable.ic_check), null, tint = colors.onPrimary) }
+    ) { Check(chosen, tint = colors.onPrimary) }
 }
 
 private class MorphShape(private val morph: Morph, private val progress: Float) : Shape {

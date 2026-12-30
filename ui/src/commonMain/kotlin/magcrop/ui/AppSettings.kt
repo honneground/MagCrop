@@ -23,6 +23,12 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /** The colour that all others are derived from. [SYSTEM] takes them from the wallpaper, or is [VIOLET] where there is no such thing. */
 enum class Accent(internal val seed: Long?) { SYSTEM(null), VIOLET(null), BLUE(0xFF1B6EF3), GREEN(0xFF2E7D32), ORANGE(0xFFE8710A), ROSE(0xFFD81B60) }
 
+/** Where results go unless the user has chosen a [Folder], as it is shown to the user. */
+const val DEFAULT_FOLDER = "Pictures/MagCrop"
+
+/** A folder that the user has chosen for the results. The platform finds it by its [address], and the user knows it by its [name]. */
+data class Folder(val address: String, val name: String)
+
 /** What the user has chosen, on the settings screen or in the editor. Kept between app starts. Call it from the main thread only. */
 class AppSettings(private val file: TextFile? = null, private val scope: CoroutineScope? = null, private val onError: (Exception) -> Unit = {}) {
     private var values by mutableStateOf(Values())
@@ -57,6 +63,12 @@ class AppSettings(private val file: TextFile? = null, private val scope: Corouti
         get() = values.lineShare
         set(value) = change(values.copy(lineShare = value))
 
+    /** Where results are saved, or null for the [DEFAULT_FOLDER]. */
+    var folder: Folder?
+        get() = values.folder
+        set(value) = change(values.copy(folder = value))
+    val folderName get() = folder?.name ?: DEFAULT_FOLDER
+
     init {
         // The file is tiny. Reading it later would show the wrong theme for a moment.
         try {
@@ -72,7 +84,10 @@ class AppSettings(private val file: TextFile? = null, private val scope: Corouti
             try {
                 // Takes the values when it is this job's turn, so the last write always has the latest state.
                 lock.withLock {
-                    val text = values.run { "${snap.name} ${loupe.name} $corners ${theme.name} ${accent.name} ${loupeSize.name} ${lineShare.name}" }
+                    val text = values.run {
+                        val words = listOf(snap.name, loupe.name, "$corners", theme.name, accent.name, loupeSize.name, lineShare.name)
+                        (words + listOfNotNull(folder?.address, folder?.name).map(::toWord)).joinToString(" ")
+                    }
                     inBackground { file.write(text) }
                 }
             } catch (e: Exception) {
@@ -90,7 +105,15 @@ private data class Values(
     val accent: Accent = Accent.SYSTEM,
     val loupeSize: LoupeSize = LoupeSize.MEDIUM,
     val lineShare: LineShare = LineShare.HALF,
+    val folder: Folder? = null,
 )
+
+/** Names of folders can contain spaces, which separate the words of the file. */
+private fun toWord(text: String) = buildString {
+    for (char in text) if (char == '%' || char.isWhitespace()) append('%').append(char.code.toString(16).padStart(4, '0')) else append(char)
+}
+
+private fun fromWord(word: String) = Regex("%([0-9a-f]{4})").replace(word) { it.groupValues[1].toInt(16).toChar().toString() }
 
 /** Uses the default for anything that is missing or makes no sense. The web page also reads the fourth word. */
 private fun parseSettings(text: String): Values {
@@ -105,5 +128,6 @@ private fun parseSettings(text: String): Values {
         pick(4, Accent.entries, default.accent),
         pick(5, LoupeSize.entries, default.loupeSize),
         pick(6, LineShare.entries, default.lineShare),
+        words.drop(7).map(::fromWord).takeIf { it.size == 2 }?.let { (address, name) -> Folder(address, name) },
     )
 }

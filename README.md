@@ -13,7 +13,7 @@ An image cropper for Android, desktop and the web with magnetic edges, tuned for
   It brings the detection of surface boundaries and the reconstruction of
   missing edges into a tap-to-crop workflow for photographs.
 - **Saved crops**: keep frequently used crops and apply them to other images of the same size.
-- **Settings**: light and dark themes, main colours, and how snapping and the loupe behave.
+- **Settings**: light and dark themes, main colours, how snapping and the loupe behave, and the folder for results.
 - **Phones, tablets and desktop**: controls move beside the image in wide windows.
 
 ## Download
@@ -24,13 +24,13 @@ The [latest release](https://github.com/honneground/MagCrop/releases/latest) has
 
 ## Status
 
-Everything above works, but the Android app has only been tested on an emulator (Android 16), the desktop version only on Windows 11, and the web version only in Chromium browsers. Snapping is still below some of its accuracy targets, see the [validation record](docs/edge-detection.md).
+Everything above works, but the Android app has only been tested on an emulator (Android 16), the desktop version only on Windows 11, and the web version only in Chromium browsers. Snapping does not find every boundary yet.
 
-The UI follows Material 3 Expressive, by default with colours from the wallpaper on Android 12 and later. The full plan is in the [requirements](docs/requirements.md).
+The UI follows Material 3 Expressive, by default with colours from the wallpaper on Android 12 and later.
 
 ## Desktop
 
-Open images with the button, by dropping files or folders onto the window, or by passing them as arguments. Results go to `MagCrop` in the pictures folder.
+Open images with the button, by dropping files or folders onto the window, or by passing them as arguments. Results go to `MagCrop` in the pictures folder, unless you choose another folder in the settings.
 
 | Input | Action |
 |---|---|
@@ -44,10 +44,11 @@ Open images with the button, by dropping files or folders onto the window, or by
 
 Open images with the button, by dropping them onto the page, or by pasting them. The keyboard shortcuts are the same as on desktop, except Ctrl+O. Images are processed on your device and never uploaded.
 
-A single result is downloaded right away, and a batch as one ZIP archive. After the first visit the page also works offline, and the browser can install it as an app.
+A single result is downloaded right away, and a batch as one ZIP archive. The browser decides where downloads go. After the first visit the page also works offline, and the browser can install it as an app.
 
 ## Known limitations
 
+- If the chosen folder for results is gone, saving fails with a message. Nothing is saved elsewhere without telling you.
 - "Snap each" works with upright crops only, not in perspective mode.
 - The system photo picker does not reveal original file names, so results picked inside the app are named by capture time, for example `20261225_234800_crop.png`. Images shared to MagCrop from a gallery keep their names.
 - Keep the app in the foreground during a batch. The system may interrupt it if it stays in the background too long.
