@@ -14,6 +14,18 @@ import androidx.compose.ui.layout.ContentScale
 
 val LocalImageStore = staticCompositionLocalOf<ImageStore> { error("No image store") }
 
+/** A result as a whole. Its place is kept until it has been read, and stays empty if that fails. */
+@Composable
+fun Preview(result: String, description: String, modifier: Modifier = Modifier) {
+    val store = LocalImageStore.current
+    val image by produceState<ImageBitmap?>(null, result) {
+        value = inBackground { store.preview(result) }
+    }
+    Box(modifier) {
+        image?.let { Image(it, description, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds) }
+    }
+}
+
 /** Thumbnail of an image. Shows only the background if it cannot be read. */
 @Composable
 fun Thumbnail(source: String, description: String, modifier: Modifier = Modifier) {

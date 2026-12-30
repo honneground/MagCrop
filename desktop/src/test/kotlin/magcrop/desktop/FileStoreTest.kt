@@ -86,15 +86,16 @@ class FileStoreTest {
     }
 
     @Test
-    fun `results keep the format and date and never replace a file`() {
+    fun `results keep the format, are dated to the crop and never replace a file`() {
         val png = write(noise(40, 40), "photo.png")
         val jpeg = write(noise(40, 40), "photo.jpg", "jpg")
-        val time = 1_600_000_000_000
-        File(png).setLastModified(time)
+        File(png).setLastModified(1_600_000_000_000)
+        val start = System.currentTimeMillis()
         val crop = CropRect(0, 0, 20, 20)
         val files = listOf(png, png, jpeg, jpeg).map { File(store.export(it, crop, null).result) }
         assertEquals(listOf("photo_crop.png", "photo_crop (1).png", "photo_crop.jpg", "photo_crop (1).jpg"), files.map { it.name })
-        assertEquals(time, files[0].lastModified())
+        // Some file systems only keep whole seconds or two.
+        for (file in files) assertTrue(file.lastModified() in start - 2_000..System.currentTimeMillis() + 2_000)
         assertEquals(0xFFD8, files[2].readBytes().let { (it[0].toInt() and 0xFF shl 8) or (it[1].toInt() and 0xFF) })
         // No temporary files stay behind.
         assertEquals(files.map { it.name }.toSet(), results.list().orEmpty().toSet())

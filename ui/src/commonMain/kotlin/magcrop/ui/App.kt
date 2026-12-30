@@ -94,7 +94,7 @@ fun App(model: CropController, onPick: () -> Unit, hint: StringResource, updates
                 Screen.Settings -> SettingsScreen(model.settings, updates, model::back, inner)
                 is Screen.Editing -> EditorScreen(screen.editor, model.settings, model.saved, model.saving, model::back, model::select, model::export, inner)
                 is Screen.Exporting -> ExportingScreen(screen, model::cancelExport, inner)
-                is Screen.Finished -> FinishedScreen(screen.session, model::review, model::continueRest, model::deleteAndRedo, model::back, if (model.downloads) model::downloadResults else null, inner)
+                is Screen.Finished -> FinishedScreen(screen.session, model.downloads, model::review, model::continueRest, model::cropAgain, model::deleteAndRedo, model::leave, model::downloadResults, inner)
             }
         }
     }

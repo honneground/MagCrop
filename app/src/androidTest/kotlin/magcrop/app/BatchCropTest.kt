@@ -14,9 +14,12 @@ import android.provider.MediaStore
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.net.toUri
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -243,6 +246,38 @@ class BatchCropTest {
         await("the file") { PrivateFile(settings).read() == "300 600 0 40 300 560" }
         val restarted = onMain { CropController(GalleryStore(resolver), PrivateFile(settings), PrivateFile(preferences), MainScope()) }
         await("the saved crop") { restarted.saved.forSize(crop.size) == listOf(crop) }
+    }
+
+    @Test
+    fun resultsAreDatedToTheCropAndCanBePreviewed() {
+        // The original is dated to 2020.
+        val source = image(300, 600)
+        resolver.openFileDescriptor(source, "rw")!!.use {
+            ExifInterface(it.fileDescriptor).apply {
+                setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, "2020:02:03 04:05:06")
+                saveAttributes()
+            }
+        }
+        open(listOf(source))
+        crop(0, 100, 300, 500)
+        val start = System.currentTimeMillis()
+        val session = export()
+        val result = session.results.single()
+        val exif = resolver.openInputStream(result)!!.use { ExifInterface(it) }
+        val end = System.currentTimeMillis()
+        for (tag in listOf(ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED)) {
+            val time = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).parse(exif.getAttribute(tag)!!)!!.time
+            assertTrue(time in start - 1000..end, "$tag is ${exif.getAttribute(tag)}")
+        }
+        val taken = resolver.query(result, arrayOf(MediaStore.MediaColumns.DATE_TAKEN), null, null, null)!!.use { it.moveToFirst(); it.getLong(0) }
+        assertTrue(taken in start - 1000..end, "The gallery shows $taken")
+        val preview = assertNotNull(GalleryStore(resolver).preview(result.toString()))
+        assertEquals(300 to 400, preview.width to preview.height)
+
+        onMain { model.back() }
+        assertEquals(CropRect(0, 100, 300, 500), awaitEditor().state.crop)
+        assertTrue(resolver.exists(result), "The first result should stay")
+        created += result
     }
 
     @Test

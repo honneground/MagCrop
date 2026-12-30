@@ -390,6 +390,70 @@ class DesktopAppTest {
     }
 
     @Test
+    fun `a single crop shows its result, and the image can be cropped again`() {
+        for ((width, height) in listOf(440 to 900, 1100 to 760)) test(width, height) { controller ->
+            val editor = edit(controller, page("single$width.png"))
+            drag(editor, Offset(300f, 0f), Offset(300f, 117f))
+            onNode(hasText("Crop") and hasClickAction()).performClick()
+            waitUntil(timeoutMillis = 20_000) { controller.screen is Screen.Finished }
+            waitUntil(timeoutMillis = 20_000) { onAllNodes(hasContentDescription("Cropped image 1")).fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithText("1 image cropped").assertIsDisplayed()
+            // The preview has the shape of the result.
+            val shown = onNodeWithContentDescription("Cropped image 1").fetchSemanticsNode().size
+            assertTrue(abs(shown.width / shown.height.toFloat() - 600f / 880) < 0.01f, "$shown")
+            assertTrue(shown.height > 200, "$shown")
+            picture("result-$width")
+
+            onNodeWithText("Crop this image again").performClick()
+            waitUntil(timeoutMillis = 20_000) { controller.screen is Screen.Editing }
+            assertEquals(CropRect(0, 120, 600, 1000), assertIs<Screen.Editing>(controller.screen).editor.state.crop)
+            onNode(hasText("Crop") and hasClickAction()).performClick()
+            waitUntil(timeoutMillis = 20_000) { controller.screen is Screen.Finished }
+            waitForIdle()
+            assertEquals(2, results.list()!!.count { it.startsWith("single$width") })
+            onNodeWithText("Delete result and start over").performClick()
+            waitUntil(timeoutMillis = 20_000) { controller.screen is Screen.Editing }
+            assertEquals(1, results.list()!!.count { it.startsWith("single$width") })
+            runOnUiThread { controller.export() }
+            waitUntil(timeoutMillis = 20_000) { controller.screen is Screen.Finished }
+            onNodeWithText("Done").performClick()
+            waitForIdle()
+            assertEquals(Screen.Start, controller.screen)
+        }
+    }
+
+    @Test
+    fun `the tilt slider slides in and out`() = test(440, 900) { controller ->
+        val editor = edit(controller, page("a.png"))
+        val upright = canvas().fetchSemanticsNode().size.height
+        val scale = editor.viewport.scale
+        fun toggle() = onNodeWithContentDescription("Perspective").performClick()
+        mainClock.autoAdvance = false
+        toggle()
+        val heights = (1..40).map {
+            mainClock.advanceTimeBy(16)
+            if (it == 8) System.getProperty("magcrop.pictures")?.let { target -> ImageIO.write(captureToImage().toAwtImage(), "png", File(target, "slider.png")) }
+            canvas().fetchSemanticsNode().size.height
+        }
+        assertTrue(heights.distinct().size > 5, "The canvas jumps: $heights")
+        // Changing the mind at any moment is fine.
+        for (wait in listOf(10, 30, 50, 90, 130, 170, 210, 20, 70, 110)) {
+            toggle()
+            mainClock.advanceTimeBy(wait.toLong())
+        }
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertTrue(editor.state.quad != null)
+        val free = canvas().fetchSemanticsNode().size.height
+        assertTrue(free < upright - 20, "$free is not less than $upright")
+        assertTrue(editor.viewport.scale < scale, "The image should fit into the smaller canvas")
+        toggle()
+        waitForIdle()
+        assertEquals(upright, canvas().fetchSemanticsNode().size.height)
+        assertEquals(scale, editor.viewport.scale, 0.001f)
+    }
+
+    @Test
     fun `the mouse wheel zooms for finer dragging`() = test { controller ->
         val editor = edit(controller, page("a.png"))
         runOnUiThread { controller.settings.snap = SnapLevel.OFF }

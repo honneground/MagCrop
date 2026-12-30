@@ -1,5 +1,12 @@
 package magcrop.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -151,8 +158,19 @@ private fun EditorBar(editor: Editor, saved: SavedCrops, onClose: () -> Unit) {
 @Composable
 private fun EditorActions(editor: Editor, settings: AppSettings, plan: List<Pair<BatchItem, CropShape?>>, saving: Boolean, onExport: () -> Unit) {
     Column(Modifier.widthIn(max = MaxActionWidth).padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
-        editor.state.quad?.let { TiltSlider(editor.state, it) }
-        EdgeToolbar(editor, settings)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            val quad = latestQuad(editor.state)
+            val motion = MaterialTheme.motionScheme
+            AnimatedVisibility(
+                editor.state.quad != null,
+                enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                exit = shrinkVertically(motion.defaultEffectsSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) {
+                // The space below belongs to it, so that nothing jumps when it comes and goes.
+                if (quad != null) Box(Modifier.padding(bottom = 16.dp)) { TiltSlider(editor.state, quad) }
+            }
+            EdgeToolbar(editor, settings)
+        }
         val count = plan.count { it.second != null }
         PrimaryAction(
             when {
@@ -166,6 +184,14 @@ private fun EditorActions(editor: Editor, settings: AppSettings, plan: List<Pair
             icon = Res.drawable.ic_crop,
         )
     }
+}
+
+/** The free corners, or the last ones while what belongs to them disappears. */
+@Composable
+private fun latestQuad(state: CropState): CropQuad? {
+    val latest = remember(state) { arrayOfNulls<CropQuad>(1) }
+    state.quad?.let { latest[0] = it }
+    return latest[0]
 }
 
 /** Says what the selected image does and which images will be left out. */
@@ -285,8 +311,16 @@ private fun EdgeToolbar(editor: Editor, settings: AppSettings) {
             Icon(painterResource(Res.drawable.ic_corners), stringResource(Res.string.drag_corners))
         }
         Spacer(Modifier.width(8.dp))
-        val quad = state.quad
-        if (quad != null) TiltButtons(state, quad) else EdgeButtons(editor, settings)
+        val quad = latestQuad(state)
+        val motion = MaterialTheme.motionScheme
+        AnimatedContent(
+            state.quad != null,
+            transitionSpec = { fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec()) },
+        ) { free ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (free && quad != null) TiltButtons(state, quad) else EdgeButtons(editor, settings)
+            }
+        }
     }
 }
 
@@ -387,6 +421,8 @@ private fun TiltSlider(state: CropState, quad: CropQuad) {
     Slider(
         slider,
         onValueChange = {
+            // It can still be touched while it disappears.
+            if (state.quad == null) return@Slider
             val from = before ?: quad.also { start -> before = start }
             state.tilt(from, if (abs(it) < 0.7f) 0f else it)
         },

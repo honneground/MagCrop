@@ -24,9 +24,7 @@ class FileStore(private val folder: File) : ImageStore {
 
     override fun export(image: String, crop: CropShape, memory: EdgeMemory?): Exported {
         val result = read(image) { SkiaImages.export(it, crop, memory) }
-        val source = File(image)
-        val target = save(result.bytes, source.nameWithoutExtension + "_crop", result.extension)
-        target.setLastModified(source.lastModified())
+        val target = save(result.bytes, File(image).nameWithoutExtension + "_crop", result.extension)
         return Exported(target.path, result.crop, result.unsure)
     }
 
@@ -53,6 +51,14 @@ class FileStore(private val folder: File) : ImageStore {
     override fun thumbnail(image: String): ImageBitmap? = try {
         read(image, SkiaImages::thumbnail)
     } catch (_: UnreadableImageException) {
+        null
+    }
+
+    override fun preview(image: String): ImageBitmap? = try {
+        read(image, SkiaImages::preview)
+    } catch (_: UnreadableImageException) {
+        null
+    } catch (_: ImageTooLargeException) {
         null
     }
 

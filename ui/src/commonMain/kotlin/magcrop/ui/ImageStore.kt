@@ -45,6 +45,9 @@ interface ImageStore {
     /** Returns null if the image cannot be read. */
     fun thumbnail(image: String): ImageBitmap?
 
+    /** The whole image, reduced if it is large, for a look at a result. Returns null if it cannot be read. */
+    fun preview(image: String): ImageBitmap?
+
     /** Whether results stay inside the app until the user downloads them, as in a browser. */
     val downloads: Boolean get() = false
 

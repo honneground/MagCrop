@@ -42,6 +42,7 @@ private const val JPEG_QUALITY = 95
 private const val FOLDER = "Pictures/MagCrop"
 private const val EXIF_DATE = "yyyy:MM:dd HH:mm:ss"
 private const val THUMBNAIL_SIZE = 256
+private const val PREVIEW_SIZE = 2048
 
 /** Reads images from content URIs and saves results to the gallery. */
 class GalleryStore(private val resolver: ContentResolver) : ImageStore {
@@ -68,6 +69,15 @@ class GalleryStore(private val resolver: ContentResolver) : ImageStore {
         } catch (_: IOException) {
             null
         } catch (_: SecurityException) {
+            null
+        }
+
+    override fun preview(image: String) =
+        try {
+            checkMemory { resolver.decodeSmall(image.toUri()) }.asImageBitmap()
+        } catch (_: UnreadableImageException) {
+            null
+        } catch (_: ImageTooLargeException) {
             null
         }
 
@@ -117,6 +127,16 @@ private fun ContentResolver.readBounds(uri: Uri): BitmapFactory.Options {
     open(uri).use { BitmapFactory.decodeStream(it, null, bounds) }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw UnreadableImageException(uri.toString())
     return bounds
+}
+
+/** Decodes a result, which is never rotated, with at most [PREVIEW_SIZE] pixels on each side. */
+private fun ContentResolver.decodeSmall(uri: Uri): Bitmap {
+    val bounds = readBounds(uri)
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > PREVIEW_SIZE) inSampleSize *= 2
+    }
+    return open(uri).use { BitmapFactory.decodeStream(it, null, options) } ?: throw UnreadableImageException(uri.toString())
 }
 
 /** Decodes the image and applies its rotation. */
@@ -186,7 +206,7 @@ private fun ContentResolver.exportCrop(source: Uri, reference: CropShape, memory
         val written = (openOutputStream(target) ?: throw IOException("Cannot write $target"))
             .use { cropped.compress(format.compress, format.quality, it) }
         if (!written) throw IOException("Cannot encode as ${format.mime}")
-        copyDate(source, target)
+        writeDate(target)
         update(target, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
         return Exported(target.toString(), crop, found?.unsure.orEmpty())
     } catch (e: Throwable) {
@@ -233,22 +253,16 @@ private fun ContentResolver.dateTaken(uri: Uri): Long? =
     queryColumn(uri, MediaStore.MediaColumns.DATE_TAKEN) { getLong(it) }?.takeIf { it > 0 }
         ?: queryColumn(uri, MediaStore.MediaColumns.DATE_MODIFIED) { getLong(it) * 1000 }?.takeIf { it > 0 }
 
-/** Keeps the capture time, so results sit next to their originals in the gallery. */
-private fun ContentResolver.copyDate(source: Uri, target: Uri) {
-    val original = readExif(source)
-    var date = original?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
-        ?: original?.getAttribute(ExifInterface.TAG_DATETIME)
-    var offset = original?.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)
-    if (date == null) {
-        val taken = Date(dateTaken(source) ?: return)
-        date = SimpleDateFormat(EXIF_DATE, Locale.US).format(taken)
-        // Without a time zone the gallery may not be able to place the image in time.
-        offset = SimpleDateFormat("XXX", Locale.US).format(taken).replace("Z", "+00:00")
-    }
+/** Dates the result to now, when it was cropped, and not to when the original was taken. */
+private fun ContentResolver.writeDate(target: Uri) {
+    val now = Date()
+    val date = SimpleDateFormat(EXIF_DATE, Locale.US).format(now)
+    // Without a time zone the gallery may not be able to place the image in time.
+    val offset = SimpleDateFormat("XXX", Locale.US).format(now).replace("Z", "+00:00")
     openFileDescriptor(target, "rw")?.use { file ->
         ExifInterface(file.fileDescriptor).apply {
-            setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, date)
-            if (offset != null) setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, offset)
+            for (tag in listOf(ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED)) setAttribute(tag, date)
+            for (tag in listOf(ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED)) setAttribute(tag, offset)
             saveAttributes()
         }
     }

@@ -34,6 +34,7 @@ import org.jetbrains.skia.impl.use
 
 private const val TILE_SIZE = 4096
 private const val THUMBNAIL_SIZE = 256
+private const val PREVIEW_SIZE = 2048
 private const val JPEG_QUALITY = 95
 
 /** A cropped image as the content of a file. */
@@ -68,9 +69,14 @@ object SkiaImages {
         }
     }
 
-    fun thumbnail(file: ByteArray): ImageBitmap {
-        val bitmap = decodeUpright(file)
-        val scale = min(1f, THUMBNAIL_SIZE / min(bitmap.width, bitmap.height).toFloat())
+    fun thumbnail(file: ByteArray): ImageBitmap = decodeUpright(file).let { it.reduced(THUMBNAIL_SIZE / min(it.width, it.height).toFloat()) }
+
+    /** The whole image with at most [PREVIEW_SIZE] pixels on each side. */
+    fun preview(file: ByteArray): ImageBitmap = decodeUpright(file).let { it.reduced(PREVIEW_SIZE / max(it.width, it.height).toFloat()) }
+
+    private fun Bitmap.reduced(wanted: Float): ImageBitmap {
+        val bitmap = this
+        val scale = min(1f, wanted)
         val small = newBitmap(max(1, (bitmap.width * scale).roundToInt()), max(1, (bitmap.height * scale).roundToInt()), bitmap.imageInfo)
         Image.makeFromBitmap(bitmap).use {
             Canvas(small).drawImageRect(

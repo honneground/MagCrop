@@ -50,6 +50,8 @@ class Viewport(private val image: ImageSize) {
         this.margin = margin
         this.closest = closest
         isManual = false
+        // A movement on its way takes the new size into account.
+        if (!isSettled) return
         scale = scaleFor(content)
         offset = offsetFor(content, scale)
     }
@@ -77,7 +79,6 @@ class Viewport(private val image: ImageSize) {
         content = next
         if (area == Size.Zero || isManual && onScreen.overlaps(canvas)) return
         val toScale = scaleFor(next)
-        val toOffset = offsetFor(next, toScale)
         val fits = canvas.deflate(margin / 2).let { onScreen.left >= it.left && onScreen.top >= it.top && onScreen.right <= it.right && onScreen.bottom <= it.bottom }
         // The whole image is always shown exactly, so that undoing everything leads back to the first view.
         if (next != whole && fits && toScale / scale in 1 / NOTICEABLE..NOTICEABLE) return
@@ -87,8 +88,10 @@ class Viewport(private val image: ImageSize) {
         val fromOffset = offset
         animate(0f, 1f, animationSpec = spec) { share, _ ->
             if (isSettled) return@animate // The user has taken over.
-            scale = fromScale + (toScale - fromScale) * share
-            offset = fromOffset + (toOffset - fromOffset) * share
+            // The canvas may change its size in the meantime.
+            val target = scaleFor(next)
+            scale = fromScale + (target - fromScale) * share
+            offset = fromOffset + (offsetFor(next, target) - fromOffset) * share
         }
         isSettled = true
     }

@@ -162,6 +162,11 @@
         <item quantity="one">Crop the remaining image</item>
         <item quantity="other">Crop the remaining %1$d images</item>
     </plurals>
-    <string name="delete_and_redo">Delete results and start over</string>
+    <plurals name="delete_and_redo">
+        <item quantity="one">Delete result and start over</item>
+        <item quantity="other">Delete results and start over</item>
+    </plurals>
+    <string name="crop_again">Crop this image again</string>
+    <string name="result_preview">Cropped image %1$d</string>
     <string name="done">Done</string>
 </resources>

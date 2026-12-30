@@ -115,8 +115,22 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
     /** Whether nothing would be lost if the app closed now. */
     val isIdle get() = (screen == Screen.Start || screen == Screen.Settings) && !saving
 
-    /** Leaves the current screen. Returns to the results if this batch already has some. */
+    /** Returns from the result of a single image to its crop. The result stays, so one image can be cropped several times. */
+    fun cropAgain() {
+        val current = (screen as? Screen.Finished)?.session?.takeUnless { it.isBatch } ?: return
+        val item = current.items.single()
+        if (item.outcome !is Outcome.Saved) return
+        item.outcome = null
+        load { edit(current, item) }
+    }
+
+    /** Leaves the current screen. Returns to the results if this batch already has some, and from the result of a single image to its crop. */
     fun back() {
+        if ((screen as? Screen.Finished)?.session?.isBatch == false) cropAgain() else leave()
+    }
+
+    /** Leaves the current screen, and the results for good. */
+    fun leave() {
         val current = screen
         if (current is Screen.Exporting) return cancelExport()
         loadJob?.cancel()
@@ -142,15 +156,19 @@ class CropController(private val store: ImageStore, savedCrops: TextFile, settin
     private fun exportSingle(editor: Editor) {
         saving = true
         scope.launch {
-            notice = when (val outcome = exportOne(editor.item, editor.state.shape)) {
-                is Outcome.Saved -> if (store.downloads) {
-                    store.download(listOf(outcome.result))
-                    Notice(Res.string.downloaded)
-                } else {
-                    Notice(Res.string.saved, outcome.result)
+            when (val outcome = exportOne(editor.item, editor.state.shape)) {
+                is Outcome.Saved -> {
+                    if (store.downloads) store.download(listOf(outcome.result))
+                    if ((screen as? Screen.Editing)?.editor == editor) {
+                        editor.item.outcome = outcome
+                        screen = Screen.Finished(editor.session)
+                    } else {
+                        // The user has left the editor in the meantime.
+                        notice = if (store.downloads) Notice(Res.string.downloaded) else Notice(Res.string.saved, outcome.result)
+                    }
                 }
-                is Outcome.Failed -> Notice(if (outcome.reason == Res.string.write_failed) Res.string.save_failed else outcome.reason)
-                Outcome.Skipped -> null
+                is Outcome.Failed -> notice = Notice(if (outcome.reason == Res.string.write_failed) Res.string.save_failed else outcome.reason)
+                Outcome.Skipped -> Unit
             }
             saving = false
         }

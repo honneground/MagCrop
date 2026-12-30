@@ -56,6 +56,12 @@ class WebStore : ImageStore {
         null
     }
 
+    override fun preview(image: String): ImageBitmap? = try {
+        read(image, SkiaImages::preview)
+    } catch (_: UnreadableImageException) {
+        null
+    }
+
     override fun download(results: List<String>) {
         for (name in results) this.results[name]?.let { addFile(name, it.toInt8Array()) }
         saveFiles()

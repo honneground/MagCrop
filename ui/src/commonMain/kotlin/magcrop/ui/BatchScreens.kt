@@ -1,8 +1,10 @@
 package magcrop.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -73,22 +77,31 @@ fun ExportingScreen(progress: Screen.Exporting, onCancel: () -> Unit, modifier: 
     }
 }
 
+/** Shows the results and what happened to the other images. If this platform [downloads], the results of a batch still have to be fetched with [onDownload]. */
 @Composable
 fun FinishedScreen(
     session: Session,
+    downloads: Boolean,
     onReview: (BatchItem) -> Unit,
     onContinue: () -> Unit,
+    onCropAgain: () -> Unit,
     onRedo: () -> Unit,
     onDone: () -> Unit,
-    onDownload: (() -> Unit)?,
+    onDownload: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val saved = session.items.count { it.outcome is Outcome.Saved }
-    val unsure = session.items.filter { (it.outcome as? Outcome.Saved)?.needsReview == true }
+    val saved = session.items.filter { it.outcome is Outcome.Saved }
+    val unsure = saved.filter { (it.outcome as Outcome.Saved).needsReview }
     val failed = session.items.filter { it.outcome is Outcome.Failed }
     val skipped = session.items.filter { it.outcome == Outcome.Skipped }
     val unprocessed = session.items.filter { it.outcome == null }
     val rest = skipped.size + unprocessed.size
+    val place = when {
+        !downloads -> Res.string.result_folder
+        session.isBatch -> Res.string.result_ready
+        // A single result is downloaded right away.
+        else -> Res.string.downloaded
+    }
 
     AdaptiveLayout(modifier.padding(horizontal = 16.dp)) { sideBySide ->
         val sections: LazyListScope.() -> Unit = {
@@ -97,29 +110,58 @@ fun FinishedScreen(
             section(Res.string.result_skipped, skipped) { stringResource(Res.string.size, it.size!!.width, it.size.height) }
             section(Res.string.result_unprocessed, unprocessed) { stringResource(Res.string.size, it.size!!.width, it.size.height) }
         }
+        val actions = @Composable {
+            FinishedActions(
+                saved = saved.size,
+                rest = rest,
+                onContinue = onContinue,
+                onCropAgain = onCropAgain.takeUnless { session.isBatch },
+                // What has been downloaded is out of reach.
+                onRedo = onRedo.takeIf { session.isBatch || !downloads },
+                onDone = onDone,
+                onDownload = onDownload.takeIf { session.isBatch && downloads },
+            )
+        }
         val list = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
-        if (sideBySide && unsure.size + failed.size + rest > 0) {
+        if (sideBySide) {
             Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = list, content = sections)
+                Results(saved, Modifier.weight(1f).fillMaxHeight().padding(vertical = 16.dp))
                 Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.weight(1f).verticalScroll(rememberScrollState()), Alignment.Center) { Summary(saved, onDownload != null) }
-                    FinishedActions(saved, rest, onContinue, onRedo, onDone, onDownload)
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = list) {
+                        item { Summary(saved.size, place) }
+                        sections()
+                    }
+                    actions()
                 }
             }
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 LazyColumn(Modifier.weight(1f).widthIn(max = MaxListWidth).fillMaxWidth(), verticalArrangement = list) {
-                    item { Summary(saved, onDownload != null) }
+                    item {
+                        // Leaves some of the list in view, if there is one.
+                        Column(Modifier.fillParentMaxHeight(if (unsure.size + failed.size + rest > 0) 0.65f else 1f)) {
+                            Summary(saved.size, place)
+                            Results(saved, Modifier.weight(1f).fillMaxWidth())
+                        }
+                    }
                     sections()
                 }
-                FinishedActions(saved, rest, onContinue, onRedo, onDone, onDownload)
+                actions()
             }
         }
     }
 }
 
 @Composable
-private fun FinishedActions(saved: Int, rest: Int, onContinue: () -> Unit, onRedo: () -> Unit, onDone: () -> Unit, onDownload: (() -> Unit)?) {
+private fun FinishedActions(
+    saved: Int,
+    rest: Int,
+    onContinue: () -> Unit,
+    onCropAgain: (() -> Unit)?,
+    onRedo: (() -> Unit)?,
+    onDone: () -> Unit,
+    onDownload: (() -> Unit)?,
+) {
     val canDownload = onDownload != null && saved > 0
     Column(Modifier.widthIn(max = MaxActionWidth).fillMaxWidth().padding(vertical = 16.dp), Arrangement.spacedBy(8.dp)) {
         if (canDownload) PrimaryAction(stringResource(Res.string.download_all), onDownload)
@@ -127,7 +169,8 @@ private fun FinishedActions(saved: Int, rest: Int, onContinue: () -> Unit, onRed
             val label = pluralStringResource(Res.plurals.continue_rest, rest, rest)
             if (canDownload) SecondaryAction(label, onContinue) else PrimaryAction(label, onContinue, icon = Res.drawable.ic_crop)
         }
-        if (saved > 0) SecondaryAction(stringResource(Res.string.delete_and_redo), onRedo)
+        if (saved > 0 && onCropAgain != null) SecondaryAction(stringResource(Res.string.crop_again), onCropAgain)
+        if (saved > 0 && onRedo != null) SecondaryAction(pluralStringResource(Res.plurals.delete_and_redo, saved), onRedo)
         if (rest > 0 || canDownload) {
             SecondaryAction(stringResource(Res.string.done), onDone)
         } else {
@@ -137,22 +180,48 @@ private fun FinishedActions(saved: Int, rest: Int, onContinue: () -> Unit, onRed
 }
 
 @Composable
-private fun Summary(saved: Int, downloads: Boolean) {
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (saved > 0) {
-            HeroShape(Res.drawable.ic_check, MaterialShapes.Cookie12Sided, 128.dp, colors.primaryContainer, colors.onPrimaryContainer)
-        } else {
-            HeroShape(Res.drawable.ic_alert, MaterialShapes.SoftBurst, 128.dp, colors.errorContainer, colors.onErrorContainer)
-        }
-        Spacer(Modifier.height(24.dp))
+private fun Summary(saved: Int, place: StringResource) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(pluralStringResource(Res.plurals.result_saved, saved, saved), style = MaterialTheme.typography.headlineLargeEmphasized)
         if (saved > 0) {
             Spacer(Modifier.height(4.dp))
-            Text(stringResource(if (downloads) Res.string.result_ready else Res.string.result_folder), style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+            Text(stringResource(place), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
+
+/** The cropped images in a row, each of them whole, on the same ground as in the editor. */
+@Composable
+private fun Results(saved: List<BatchItem>, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    if (saved.isEmpty()) {
+        Box(modifier, Alignment.Center) {
+            HeroShape(Res.drawable.ic_alert, MaterialShapes.SoftBurst, 128.dp, colors.errorContainer, colors.onErrorContainer)
+        }
+        return
+    }
+    BoxWithConstraints(modifier.clip(MaterialTheme.shapes.extraLarge).background(colors.surfaceContainerHighest)) {
+        // The next one peeks in, to show that there are more.
+        val widest = (maxWidth - 32.dp) * if (saved.size > 1) 0.85f else 1f
+        val highest = maxHeight - 32.dp
+        LazyRow(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(saved, key = { it.index }) { item ->
+                val outcome = item.outcome as? Outcome.Saved ?: return@items
+                val (width, height) = outcome.crop.outputSize
+                // Small results are not blown up.
+                val pixel = minOf(widest / width, highest / height, LARGEST_PIXEL)
+                Preview(outcome.result, stringResource(Res.string.result_preview, item.index + 1), Modifier.size(pixel * width, pixel * height))
+            }
+        }
+    }
+}
+
+private val LARGEST_PIXEL = 2.dp
 
 /** A titled list of images. They can be tapped if there is an [onClick]. */
 private fun LazyListScope.section(
