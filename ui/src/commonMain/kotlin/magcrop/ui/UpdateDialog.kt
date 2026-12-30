@@ -7,15 +7,18 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
@@ -28,12 +31,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
 import magcrop.ui.resources.*
 import org.jetbrains.compose.resources.stringResource
+
+private val ActionsHeight = 128.dp
 
 /** Tells what is new, and downloads and installs it. */
 @Composable
@@ -47,12 +55,17 @@ fun UpdateDialog(updates: UpdateCheck) {
     visible.targetState = available != null && updates.isShown
     if (!visible.currentState && !visible.targetState) return
     val motion = MaterialTheme.motionScheme
-    BasicAlertDialog(updates::dismiss, Modifier.widthIn(max = 440.dp)) {
-        AnimatedVisibility(
-            visible,
-            enter = scaleIn(motion.defaultSpatialSpec(), 0.9f) + fadeIn(motion.defaultEffectsSpec()),
-            exit = scaleOut(motion.fastEffectsSpec(), 0.9f) + fadeOut(motion.fastEffectsSpec()),
-        ) { News(updates, release) }
+    // The window always fills the screen. If it had the size of its content, the system would move it with every change, out of step with what is drawn.
+    Dialog(updates::dismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().pointerInput(updates) { detectTapGestures { updates.dismiss() } }.padding(24.dp), Alignment.Center) {
+            AnimatedVisibility(
+                visible,
+                // Taps on the card do not reach what is behind it.
+                Modifier.widthIn(max = 440.dp).pointerInput(Unit) { detectTapGestures {} },
+                enter = scaleIn(motion.defaultSpatialSpec(), 0.9f) + fadeIn(motion.defaultEffectsSpec()),
+                exit = scaleOut(motion.fastEffectsSpec(), 0.9f) + fadeOut(motion.fastEffectsSpec()),
+            ) { News(updates, release) }
+        }
     }
 }
 
@@ -85,9 +98,9 @@ private fun News(updates: UpdateCheck, release: Release) {
                     }
                 }
             }
-            // The progress of a download changes without a fade.
+            // The progress of a download changes without a fade. There is always room for it, so that nothing moves when it starts.
             Swap(updates.step, key = { it::class }) { step ->
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.fillMaxWidth().heightIn(ActionsHeight), Arrangement.Bottom, Alignment.CenterHorizontally) {
                     InstallProgress(step, updates.canInstall)
                     Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) { Actions(updates, release, step) }
                 }
@@ -139,7 +152,8 @@ private fun InstallProgress(step: InstallStep, canInstall: Boolean) {
     }
     Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
         val color = if (step is InstallStep.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-        Text(text, color = color, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        // Digits of the same width keep the text still while they change.
+        Text(text, color = color, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.Center)
         if (step is InstallStep.Downloading && step.total > 0) {
             val shown by animateFloatAsState((step.done.toFloat() / step.total).coerceIn(0f, 1f), MaterialTheme.motionScheme.slowEffectsSpec())
             LinearWavyProgressIndicator({ shown.coerceIn(0f, 1f) }, Modifier.fillMaxWidth())

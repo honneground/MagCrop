@@ -38,6 +38,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
@@ -228,9 +229,13 @@ class DesktopAppTest {
         var result: InstallStep = InstallStep.Confirming
         override val version = "0.14.1"
         override val canInstall = true
-        override suspend fun findNewest() = answer().also { calls += "find" }
+        /** Holds up the search or the download while it is not complete. */
+        var gate = CompletableDeferred(Unit)
+        override suspend fun findNewest() = gate.await().let { answer() }.also { calls += "find" }
         override suspend fun download(version: String, onStep: (InstallStep) -> Unit) {
             calls += "download $version"
+            onStep(InstallStep.Downloading(1_100_000, 9_900_000))
+            gate.await()
             downloaded = true
         }
         override fun hasDownload(version: String) = downloaded
@@ -295,6 +300,43 @@ class DesktopAppTest {
             onNodeWithText("Discard").performScrollTo().performClick()
             waitUntil(timeoutMillis = 10_000) { !updater.downloaded }
             onNodeWithText("Check for updates").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `nothing moves while an update is found and downloaded`() {
+        val updater = FakeUpdater { Release("0.15.0", "• Better", "2026-12-27") }
+        val updates = updateCheck(updater)
+        test(440, 1000, updates) { controller ->
+            fun heightOf(text: String) = onNodeWithText(text).fetchSemanticsNode().boundsInRoot.top
+            runOnUiThread { controller.showSettings() }
+            onNodeWithText("GitHub").performScrollTo()
+            waitForIdle()
+            val row = heightOf("GitHub")
+            updater.gate = CompletableDeferred()
+            // The indicators move all the time, so there is no idle moment to wait for.
+            mainClock.autoAdvance = false
+            onNodeWithText("Check for updates").performClick()
+            mainClock.advanceTimeBy(1_000)
+            assertEquals(UpdateStatus.Checking, updates.status)
+            assertEquals(row, heightOf("GitHub"))
+            updater.gate.complete(Unit)
+            waitUntil(timeoutMillis = 10_000) { updates.isShown }
+            mainClock.advanceTimeBy(2_000)
+
+            val title = heightOf("MagCrop 0.15.0 is available")
+            updater.gate = CompletableDeferred()
+            onNodeWithText("Download and install").performClick()
+            val places = List(40) {
+                mainClock.advanceTimeBy(16)
+                heightOf("MagCrop 0.15.0 is available")
+            }
+            waitUntil(timeoutMillis = 10_000) { (updates.step as? InstallStep.Downloading)?.total == 9_900_000L }
+            mainClock.advanceTimeBy(1_000)
+            onNodeWithText("Downloading… 1.1 of 9.9 MB").assertIsDisplayed()
+            assertEquals(setOf(title), (places + heightOf("MagCrop 0.15.0 is available")).toSet())
+            updater.gate.complete(Unit)
+            mainClock.autoAdvance = true
         }
     }
 

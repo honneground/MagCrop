@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -117,7 +118,8 @@ private fun ActionLabel(text: String, icon: DrawableResource?, busy: Boolean, he
     Swap(Triple(text, icon, busy), key = { if (it.first.isEmpty()) "" else it }) { (text, icon, busy) ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (busy) {
-                LoadingIndicator(Modifier.size(32.dp), LocalContentColor.current)
+                // Larger than an icon, but it must not make the button higher.
+                LoadingIndicator(Modifier.size(32.dp, ButtonDefaults.iconSizeFor(height)).requiredSize(32.dp), LocalContentColor.current)
                 Spacer(Modifier.size(8.dp))
             }
             if (icon != null) {
